@@ -3142,7 +3142,7 @@ function renderAuditTab() {
     v.innerHTML = `<div class="tv-wrap">${head}<div class="tv-empty">회사 시스템의 <b>투입시간 · 담당이사 · 계약목록</b> 화면(또는 내려받은 엑셀)에서<br><b>Ctrl+A → Ctrl+C</b> 한 뒤, 이 탭에서 <b>Ctrl+V</b> 하세요. 셋 다 같은 방법으로 넣으면 됩니다.<br>그다음 보고 싶은 프로젝트 코드를 위 칸에서 추가하세요.<br><span class="muted small">머리글(계약번호 등)까지 함께 복사해야 어떤 자료인지 알아봅니다. 예전 AuditHour 시트를 복사해 붙이면 프로젝트 목록도 가져옵니다.</span></div></div>`;
     return;
   }
-  const sum = { days: 0, ic: 0, icd: 0, total: 0 };
+  const sum = { days: 0, ic: 0, icd: 0, total: 0, std: 0, used: 0, need: 0 };
   const t1 = rows
     .map((r, i) => {
       const p = A.projects[i];
@@ -3150,6 +3150,9 @@ function renderAuditTab() {
       sum.ic += r.inCharge;
       sum.icd += r.inChargeDays;
       sum.total += r.total;
+      sum.std += r.std;
+      sum.used += r.used;
+      sum.need += r.need;
       return `<tr>
       <td class="c st0">${i + 1}</td>
       <td class="st1"><b>${h(r.code)}</b>${r.missing.length ? `<div class="au-warn">${h(r.missing.join(', '))}에 없음</div>` : ''}</td>
@@ -3170,7 +3173,7 @@ function renderAuditTab() {
       <tr class="grp"><th colspan="13">프로젝트</th><th colspan="7" class="au-pl g0">투입 계획</th><th></th></tr>
       <tr><th class="st0">순번</th><th class="st1">프로젝트코드</th><th class="st2">회사명</th><th>계약종류</th><th>담당이사</th><th>표준<br>감사시간</th><th>입력<br>시간</th><th>필요<br>시간</th><th>보수</th><th>시간당<br>보수</th><th>비율</th><th>담당이사<br>투입시간</th><th>투입시간<br>비율</th>
       <th class="au-pl g0">투입일수</th><th class="au-pl">투입인원</th><th class="au-pl">투입시간</th><th class="au-pl">총<br>투입시간</th><th class="au-pl">인차지<br>투입시간</th><th class="au-pl">인차지<br>투입일수</th><th class="au-pl">인당<br>투입시간</th><th></th></tr></thead>
-      <tbody>${t1}<tr class="sum"><td colspan="13">합계</td><td class="n g0">${auN1(sum.days)}</td><td></td><td></td><td class="n">${auN1(sum.total)}</td><td class="n">${auN1(sum.ic)}</td><td class="n">${auN1(sum.icd)}</td><td></td><td></td></tr></tbody></table></div>
+      <tbody>${t1}<tr class="sum"><td colspan="5">합계</td><td class="n">${auN0(sum.std)}</td><td class="n">${auN0(sum.used)}</td><td class="n">${auN0(sum.need)}</td><td colspan="5"></td><td class="n g0">${auN1(sum.days)}</td><td></td><td></td><td class="n">${auN1(sum.total)}</td><td class="n">${auN1(sum.ic)}</td><td class="n">${auN1(sum.icd)}</td><td></td><td></td></tr></tbody></table></div>
     <details class="au-more"><summary>담당이사 투입시간에 넣을 감사절차 (한 줄에 하나)</summary><textarea class="inp" id="auProcs" rows="3">${h(procs)}</textarea></details>
     <div class="muted small">표준감사시간 · 담당이사 투입시간은 직접 고칠 수 있어요 (비우면 자료 값). 올린 자료는 이 PC에만 저장됩니다.</div></div>`;  // 왼쪽 세 칸(순번·코드·회사명)은 옆으로 넘겨도 고정
   const w0 = v.querySelector('th.st0')?.offsetWidth || 0;
