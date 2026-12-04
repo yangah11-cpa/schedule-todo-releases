@@ -581,7 +581,7 @@ tr.tv-me td { background: #EFF5F7; }
 .au-scroll .au-t th, .au-scroll .au-t td { padding: 4px 5px; }
 .au-scroll .au-t .au-co { max-width: 160px; }
 /* 숫자 열(입력칸·계산값)을 모두 같은 너비로 — 헤더는 열 너비를 따라감 */
-.au-scroll .au-t td.n { width: 75px; box-sizing: border-box; }
+.au-scroll .au-t td.n { width: 90px; box-sizing: border-box; }
 .au-scroll .au-t .au-num, .au-scroll .au-t .au-num.sm { width: 100%; box-sizing: border-box; }
 .au-src.miss { background: #F7E4DF; color: #A2412F; }
 .tv-head { flex-wrap: wrap; }
