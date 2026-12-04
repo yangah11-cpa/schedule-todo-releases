@@ -3276,6 +3276,12 @@ function auApplySheet(sheet, from, done) {
     for (const nm of names) A.partnerSrc[nm] = { at: Date.now(), count: d.byName[nm], from };
     (A.src ||= {}).partner = { fileName: from, at: Date.now(), count: Object.values(A.partnerSrc).reduce((t, x) => t + x.count, 0) };
     done.push(`담당이사 ${names.join(', ')} (${auN0(d.count)}건)`);
+  } else if (d.kind === 'hours') {
+    // 투입시간은 프로젝트 코드별로 누적 업데이트 (이전 붙여넣기 유지, 같은 코드만 갱신)
+    A.hours = { ...(A.hours || {}), ...d.data };
+    const total = Object.keys(A.hours).length;
+    (A.src ||= {}).hours = { fileName: from, at: Date.now(), count: total };
+    done.push(`투입시간 ${auN0(d.count)}건 반영 (누적 ${auN0(total)}개 코드)`);
   } else {
     A[d.kind] = d.data;
     (A.src ||= {})[d.kind] = { fileName: from, at: Date.now(), count: d.count };
