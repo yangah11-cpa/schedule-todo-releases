@@ -3158,7 +3158,7 @@ function renderAuditTab() {
       <td class="st1"><b>${h(r.code)}</b>${r.missing.length ? `<div class="au-warn">${h(r.missing.join(', '))}에 없음</div>` : ''}</td>
       <td class="au-co st2">${h(r.co)}</td><td>${h(r.kind)}</td><td>${h(r.partner)}</td>
       <td class="n">${auNumIn(i, 'std', p.std, r.stdFromData ? auN0(r.std) : '')}</td>
-      <td class="n">${auN0(r.used)}</td><td class="n">${auN0(r.need)}</td><td class="n">${auN0(r.fee)}</td><td class="n">${auN0(r.perHour)}</td>
+      <td class="n">${auN0(r.used)}</td><td class="n">${auN0(r.need)}</td>
       <td class="n ${r.ratio >= 1 ? 'au-hi' : ''}">${auPct(r.ratio)}</td>
       <td class="n">${auN1(p.pHrs != null ? p.pHrs : r.partnerHrs)}</td>
       <td class="n ${p.pHrs == null && r.partnerRatio < 0.05 ? 'au-lo' : ''}">${auPct(p.pHrs != null ? (r.used ? p.pHrs / r.used : 0) : r.partnerRatio)}</td>
@@ -3170,10 +3170,10 @@ function renderAuditTab() {
   const procs = (A.procs?.length ? A.procs : AUDIT_PROCS).join('\n');
   v.innerHTML = `<div class="tv-wrap">${head}
     <div class="au-scroll"><table class="au-t"><thead>
-      <tr class="grp"><th colspan="13">프로젝트</th><th colspan="6" class="au-pl g0">투입 계획</th><th></th></tr>
-      <tr><th class="st0">순번</th><th class="st1">프로젝트코드</th><th class="st2">회사명</th><th>계약종류</th><th>담당이사</th><th>표준<br>감사시간</th><th>입력<br>시간</th><th>필요<br>시간</th><th>보수</th><th>시간당<br>보수</th><th>비율</th><th>담당이사<br>투입시간</th><th>투입시간<br>비율</th>
+      <tr class="grp"><th colspan="11">프로젝트</th><th colspan="6" class="au-pl g0">투입 계획</th><th></th></tr>
+      <tr><th class="st0">순번</th><th class="st1">프로젝트코드</th><th class="st2">회사명</th><th>계약종류</th><th>담당이사</th><th>표준<br>감사시간</th><th>입력<br>시간</th><th>필요<br>시간</th><th>비율</th><th>담당이사<br>투입시간</th><th>투입시간<br>비율</th>
       <th class="au-pl g0">투입일수</th><th class="au-pl">투입인원</th><th class="au-pl">투입시간</th><th class="au-pl">총<br>투입시간</th><th class="au-pl">인차지<br>투입시간</th><th class="au-pl">인차지<br>투입일수</th><th></th></tr></thead>
-      <tbody>${t1}<tr class="sum"><td colspan="5">합계</td><td class="n">${auN0(sum.std)}</td><td class="n">${auN0(sum.used)}</td><td class="n">${auN0(sum.need)}</td><td colspan="2"></td><td class="n ${sum.std && sum.used / sum.std >= 1 ? 'au-hi' : ''}">${sum.std ? auPct(sum.used / sum.std) : ''}</td><td colspan="2"></td><td class="n g0">${auN1(sum.days)}</td><td></td><td></td><td class="n">${auN1(sum.total)}</td><td class="n">${auN1(sum.ic)}</td><td class="n">${auN1(sum.icd)}</td><td></td></tr></tbody></table></div>
+      <tbody>${t1}<tr class="sum"><td colspan="5">합계</td><td class="n">${auN0(sum.std)}</td><td class="n">${auN0(sum.used)}</td><td class="n">${auN0(sum.need)}</td><td class="n ${sum.std && sum.used / sum.std >= 1 ? 'au-hi' : ''}">${sum.std ? auPct(sum.used / sum.std) : ''}</td><td colspan="2"></td><td class="n g0">${auN1(sum.days)}</td><td></td><td></td><td class="n">${auN1(sum.total)}</td><td class="n">${auN1(sum.ic)}</td><td class="n">${auN1(sum.icd)}</td><td></td></tr></tbody></table></div>
     <details class="au-more"><summary>담당이사 투입시간에 넣을 감사절차 (한 줄에 하나)</summary><textarea class="inp" id="auProcs" rows="3">${h(procs)}</textarea></details>
     <div class="muted small">표준감사시간은 직접 고칠 수 있어요 (비우면 자료 값). 담당이사 투입시간은 자료에서 자동 계산됩니다. 올린 자료는 이 PC에만 저장됩니다.</div></div>`;  // 왼쪽 세 칸(순번·코드·회사명)은 옆으로 넘겨도 고정
   const w0 = v.querySelector('th.st0')?.offsetWidth || 0;
