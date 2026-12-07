@@ -450,6 +450,7 @@ app.whenReady().then(() => {
   ai.init(app.getPath('userData'));
   ipcMain.handle('ai:status', wrap(() => ai.status()));
   ipcMain.handle('ai:setKey', wrap((k) => ai.setKey(k)));
+  ipcMain.handle('ai:setCredit', wrap((a) => ai.setCredit(a)));
   ipcMain.handle('ai:summarize', wrap((o) => ai.summarize(o || {})));
   ipcMain.handle('calls:openFile', wrap((file) => shell.openPath(file)));
   ipcMain.handle(

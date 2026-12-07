@@ -47,11 +47,53 @@ const readJson = (p, d) => {
   }
 };
 const month = () => new Date().toISOString().slice(0, 7);
+// Haiku 5.5: 입력 $0.10 / 출력 $0.50 (100만 토큰당)
+const costOf = (inn, out) => (inn * 0.1 + out * 0.5) / 1e6;
 function status() {
   const u = readJson(usageFile(), {});
   const m = u[month()] || { n: 0, in: 0, out: 0 };
-  // Haiku 5.5: 입력 $0.10 / 출력 $0.50 (100만 토큰당)
-  return { has: !!getKey(), model: MODEL, month: m, cost: (m.in * 0.1 + m.out * 0.5) / 1e6 };
+  // 전체 누적 (월별 키만 합산, _로 시작하는 설정 키는 제외)
+  const all = { n: 0, in: 0, out: 0 };
+  for (const [k, v] of Object.entries(u)) {
+    if (k.startsWith('_') || !v || typeof v !== 'object') continue;
+    all.n += v.n || 0;
+    all.in += v.in || 0;
+    all.out += v.out || 0;
+  }
+  const totalCost = costOf(all.in, all.out);
+  const cr = u._credit || null; // { amount, baseCost, at }
+  let credit = null;
+  if (cr && typeof cr.amount === 'number') {
+    const used = Math.max(0, totalCost - (cr.baseCost || 0));
+    credit = { amount: cr.amount, at: cr.at || 0, used, left: cr.amount - used };
+  }
+  return {
+    has: !!getKey(),
+    model: MODEL,
+    month: m,
+    cost: costOf(m.in, m.out),
+    all,
+    allCost: totalCost,
+    credit,
+  };
+}
+// 충전액 입력: 현재 누적 사용액을 기준점으로 저장 → 남은 잔액 = 충전액 - (이후 사용액)
+function setCredit(amount) {
+  const u = readJson(usageFile(), {});
+  const n = Number(amount);
+  if (!n || n <= 0) {
+    delete u._credit;
+    fs.writeFileSync(usageFile(), JSON.stringify(u));
+    return { ok: true, credit: null };
+  }
+  let base = 0;
+  for (const [k, v] of Object.entries(u)) {
+    if (k.startsWith('_') || !v || typeof v !== 'object') continue;
+    base += costOf(v.in || 0, v.out || 0);
+  }
+  u._credit = { amount: n, baseCost: base, at: Date.now() };
+  fs.writeFileSync(usageFile(), JSON.stringify(u));
+  return { ok: true };
 }
 
 const SYSTEM = `너는 한국의 회계·세무 실무자(회계사)가 받은 메일·문자·통화 녹음 글을 요약하는 도우미다.
@@ -159,4 +201,4 @@ async function summarize(o) {
   return { ok: true, sum };
 }
 
-module.exports = { init, setKey, status, summarize, mask, MODEL };
+module.exports = { init, setKey, setCredit, status, summarize, mask, MODEL };

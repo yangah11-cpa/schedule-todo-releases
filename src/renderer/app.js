@@ -2239,6 +2239,7 @@ async function openSettings(startPage = null) {
           <div class="fld"><label class="lbl" for="s-aikey">Claude API 키</label>
             <div class="row gap8"><input class="inp" id="s-aikey" type="password" autocomplete="off" placeholder="sk-ant-… (붙여 넣기)" style="flex:1;height:34px"><button type="button" class="btn" data-aikey>저장</button><button type="button" class="btn" data-aidel>지우기</button></div></div>
           <div class="row gap8"><label class="small" for="s-aibudget">월 예산 ($)</label><input class="inp" id="s-aibudget" type="number" min="1" step="1" value="${aiState().budget}" style="width:90px;height:34px"><span class="small muted">충전한 크레딧에 맞추면 위쪽에 남은 비율이 보입니다. 다 쓰면 자동으로 멈춥니다.</span></div>
+          <div class="row gap8"><label class="small" for="s-aicredit">충전액 ($)</label><input class="inp" id="s-aicredit" type="number" min="0" step="1" placeholder="예: 20" style="width:90px;height:34px"><button type="button" class="btn" data-aicredit>적용</button><span class="small muted">입력한 시점부터 쓴 금액을 빼서 남은 잔액을 보여줍니다. 다시 충전하면 새 금액으로 적용하세요.</span></div>
           <div class="kv"><span>상태</span><span class="small" id="s-aist">확인 중…</span></div>
           <span class="note">AI가 일정을 찾았는데 기본 규칙이 놓친 경우, 그 단어를 '내 일정 단어'에 배워서(0.5점) AI를 꺼도 비슷한 건을 찾습니다.</span>
           <span class="note">켜면 요약할 내용이 Anthropic(Claude API)으로 전송됩니다. 키는 이 PC에 암호화해 저장합니다. 알림성 메일은 보내지 않습니다.</span>`,
@@ -2277,7 +2278,22 @@ async function openSettings(startPage = null) {
     const r = await window.api.ai.status();
     if (!el2.isConnected) return;
     const st = r.ok ? r.data : null;
-    el2.textContent = !st ? `확인 실패: ${r.error}` : `${st.has ? '키 저장됨 ✓' : '키 없음'} · 이번 달 ${st.month.n}건 · 약 $${st.cost.toFixed(3)} (약 ${Math.round(st.cost * 1450)}원)${S.aiErr ? ` · ⚠ ${S.aiErr}` : ''}`;
+    if (!st) {
+      el2.textContent = `확인 실패: ${r.error}`;
+      return;
+    }
+    const won = (d) => Math.round(d * 1450).toLocaleString('ko-KR');
+    let s = `${st.has ? '키 저장됨 ✓' : '키 없음'} · 이번 달 ${st.month.n}건 · 약 $${st.cost.toFixed(3)} (약 ${won(st.cost)}원)`;
+    s += ` · 누적 ${st.all.n}건 $${st.allCost.toFixed(3)}`;
+    if (st.credit) {
+      const left = st.credit.left;
+      s += ` · 충전 $${st.credit.amount} 중 쓴 금액 $${st.credit.used.toFixed(3)}, 남은 잔액 약 $${left.toFixed(3)} (약 ${won(Math.max(0, left))}원)`;
+      if (left <= 0) s += ' ⚠ 소진';
+    }
+    if (S.aiErr) s += ` · ⚠ ${S.aiErr}`;
+    el2.textContent = s;
+    const ci = $('#s-aicredit', body);
+    if (ci && st.credit && !ci.value) ci.value = st.credit.amount;
   };
   const callStatusUI = async () => {
     const el2 = $('#s-callst', body);
@@ -2414,6 +2430,14 @@ async function openSettings(startPage = null) {
       S.aiErr = null;
       toast(del ? 'API 키를 지웠습니다.' : 'API 키를 저장했습니다.');
       if (del && aiState().on) aiToggle(false);
+      return aiStatusUI();
+    }
+    if (e.target.closest('[data-aicredit]')) {
+      const v = $('#s-aicredit', body).value;
+      const r = await window.api.ai.setCredit(v);
+      const res = r.ok ? r.data : { ok: false, error: r.error };
+      if (!res.ok) return toast(res.error || '충전액을 적용하지 못했습니다.');
+      toast(+v > 0 ? `충전액 $${+v} 적용 — 지금부터 쓴 금액을 빼서 잔액을 보여줍니다.` : '충전액을 지웠습니다.');
       return aiStatusUI();
     }
     if (e.target.closest('[data-calldir]')) {
