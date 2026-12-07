@@ -8,6 +8,7 @@ const API = () => process.env.ST_AI_BASE || 'https://api.anthropic.com';
 let userData = '';
 const init = (d) => (userData = d);
 const keyFile = () => path.join(userData, 'ai-key.bin');
+const adminKeyFile = () => path.join(userData, 'ai-admin-key.bin');
 const cacheFile = () => path.join(userData, 'ai-cache.json');
 const usageFile = () => path.join(userData, 'ai-usage.json');
 
@@ -35,6 +36,27 @@ function getKey() {
   if (process.env.ST_AI_KEY) return process.env.ST_AI_KEY;
   try {
     return safe()?.decryptString(fs.readFileSync(keyFile())) || null;
+  } catch {
+    return null;
+  }
+}
+// 관리자(Admin) 키 — 실제 사용량 조회(비교)용. sk-ant-admin...
+function setAdminKey(key) {
+  key = String(key || '').trim();
+  if (!key) {
+    fs.rmSync(adminKeyFile(), { force: true });
+    return { ok: true, has: false };
+  }
+  if (!/^sk-ant-admin/.test(key)) return { ok: false, error: 'sk-ant-admin 으로 시작하는 Admin 키가 아닙니다.' };
+  const s = safe();
+  if (!s) return { ok: false, error: '이 PC에서 암호화 저장을 쓸 수 없습니다.' };
+  fs.writeFileSync(adminKeyFile(), s.encryptString(key));
+  return { ok: true, has: true };
+}
+function getAdminKey() {
+  if (process.env.ST_AI_ADMIN_KEY) return process.env.ST_AI_ADMIN_KEY;
+  try {
+    return safe()?.decryptString(fs.readFileSync(adminKeyFile())) || null;
   } catch {
     return null;
   }
@@ -69,12 +91,14 @@ function status() {
   }
   return {
     has: !!getKey(),
+    adminHas: !!getAdminKey(),
     model: MODEL,
     month: m,
     cost: costOf(m.in, m.out),
     all,
     allCost: totalCost,
     credit,
+    recon: u._recon || null,
   };
 }
 // 충전액 입력: 현재 누적 사용액을 기준점으로 저장 → 남은 잔액 = 충전액 - (이후 사용액)
@@ -201,4 +225,60 @@ async function summarize(o) {
   return { ok: true, sum };
 }
 
-module.exports = { init, setKey, setCredit, status, summarize, mask, MODEL };
+// 월 범위 (UTC)
+const monthRange = (ym) => {
+  const [y, mo] = ym.split('-').map(Number);
+  const start = new Date(Date.UTC(y, mo - 1, 1));
+  const end = new Date(Date.UTC(y, mo, 1));
+  return { start: start.toISOString(), end: end.toISOString() };
+};
+// 실제 사용량 조회 → 앱 계산내역과 비교. month 예: "2026-12" (기본: 이번 달)
+async function reconcile(monthStr) {
+  const admin = getAdminKey();
+  if (!admin) return { ok: false, error: 'Admin 키가 없습니다. 설정에서 sk-ant-admin 키를 저장하세요.' };
+  const ym = /^\d{4}-\d{2}$/.test(monthStr || '') ? monthStr : month();
+  const { start, end } = monthRange(ym);
+  let page = null;
+  let actualAll = 0; // 센트
+  let actualModel = 0; // 센트, 이 앱 모델만
+  try {
+    for (let i = 0; i < 6; i++) {
+      const qs = new URLSearchParams({ starting_at: start, ending_at: end, bucket_width: '1d', limit: '31' });
+      qs.append('group_by[]', 'description');
+      if (page) qs.set('page', page);
+      const res = await netFetch(`${API()}/v1/organizations/cost_report?${qs}`, {
+        headers: { 'x-api-key': admin, 'anthropic-version': '2023-06-01' },
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = j?.error?.message || `HTTP ${res.status}`;
+        return { ok: false, error: res.status === 401 ? 'Admin 키가 잘못되었거나 권한이 없습니다.' : msg };
+      }
+      for (const b of j.data || []) {
+        for (const r of b.results || []) {
+          const amt = parseFloat(r.amount) || 0;
+          actualAll += amt;
+          if (r.model === MODEL) actualModel += amt;
+        }
+      }
+      if (j.has_more && j.next_page) page = j.next_page;
+      else break;
+    }
+  } catch (e) {
+    return { ok: false, error: `조회 오류: ${e.message}` };
+  }
+  const u = readJson(usageFile(), {});
+  const mm = u[ym] || { n: 0, in: 0, out: 0 };
+  const appCost = costOf(mm.in, mm.out);
+  const actualCost = actualModel / 100; // USD, 앱 모델만
+  const actualTotal = actualAll / 100; // USD, 조직 전체
+  const rec = { month: ym, appCost, actualCost, actualTotal, n: mm.n, at: Date.now() };
+  (u._recon ||= {})[ym] = { appCost, actualCost, actualTotal, at: rec.at };
+  // 최근 6개월치만 보관
+  const keys = Object.keys(u._recon).sort();
+  while (keys.length > 6) delete u._recon[keys.shift()];
+  fs.writeFileSync(usageFile(), JSON.stringify(u));
+  return { ok: true, ...rec };
+}
+
+module.exports = { init, setKey, setCredit, setAdminKey, status, summarize, reconcile, mask, MODEL };

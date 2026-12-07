@@ -2241,6 +2241,11 @@ async function openSettings(startPage = null) {
           <div class="row gap8"><label class="small" for="s-aibudget">월 예산 ($)</label><input class="inp" id="s-aibudget" type="number" min="1" step="1" value="${aiState().budget}" style="width:90px;height:34px"><span class="small muted">충전한 크레딧에 맞추면 위쪽에 남은 비율이 보입니다. 다 쓰면 자동으로 멈춥니다.</span></div>
           <div class="row gap8"><label class="small" for="s-aicredit">충전액 ($)</label><input class="inp" id="s-aicredit" type="number" min="0" step="1" placeholder="예: 20" style="width:90px;height:34px"><button type="button" class="btn" data-aicredit>적용</button><span class="small muted">입력한 시점부터 쓴 금액을 빼서 남은 잔액을 보여줍니다. 다시 충전하면 새 금액으로 적용하세요.</span></div>
           <div class="kv"><span>상태</span><span class="small" id="s-aist">확인 중…</span></div>
+          <details class="ai-adv"><summary class="small muted" style="cursor:pointer">실제 사용량과 비교 (선택 · Admin 키)</summary>
+            <div class="fld" style="margin-top:6px"><label class="lbl" for="s-aiadmin">Admin 키 (sk-ant-admin…)</label>
+              <div class="row gap8"><input class="inp" id="s-aiadmin" type="password" autocomplete="off" placeholder="sk-ant-admin… (붙여 넣기)" style="flex:1;height:34px"><button type="button" class="btn" data-aiadmin>저장</button><button type="button" class="btn" data-airecon>지금 비교</button></div></div>
+            <div class="kv"><span>비교</span><span class="small" id="s-airecon">—</span></div>
+            <span class="note">월 1회 자동으로 콘솔의 실제 사용액을 가져와 프로그램 계산과 비교합니다. Admin 키는 콘솔(Settings → API keys → Admin keys)에서 발급하며, 이 PC에 암호화 저장됩니다. 실제 금액은 콘솔 집계 기준(앱 모델만 추려 비교, 조직 전체 금액도 함께 표시)입니다.</span></details>
           <span class="note">AI가 일정을 찾았는데 기본 규칙이 놓친 경우, 그 단어를 '내 일정 단어'에 배워서(0.5점) AI를 꺼도 비슷한 건을 찾습니다.</span>
           <span class="note">켜면 요약할 내용이 Anthropic(Claude API)으로 전송됩니다. 키는 이 PC에 암호화해 저장합니다. 알림성 메일은 보내지 않습니다.</span>`,
       },
@@ -2294,6 +2299,48 @@ async function openSettings(startPage = null) {
     el2.textContent = s;
     const ci = $('#s-aicredit', body);
     if (ci && st.credit && !ci.value) ci.value = st.credit.amount;
+    renderReconUI(st);
+    // 월 1회 자동 비교: Admin 키가 있고, 지난달 비교 기록이 없으면 지난달을 조회
+    if (st.adminHas && !S.aiReconBusy) {
+      const d = new Date();
+      const y = d.getUTCMonth() === 0 ? d.getUTCFullYear() - 1 : d.getUTCFullYear();
+      const mo = d.getUTCMonth() === 0 ? 12 : d.getUTCMonth(); // 전월 (1~12)
+      const lm = `${y}-${String(mo).padStart(2, '0')}`;
+      if (!st.recon || !st.recon[lm]) {
+        S.aiReconBusy = true;
+        window.api.ai.reconcile(lm).finally(() => {
+          S.aiReconBusy = false;
+          if ($('#s-airecon', body)) aiStatusUI();
+        });
+      }
+    }
+  };
+  const renderReconUI = (st) => {
+    const re = $('#s-airecon', body);
+    if (!re) return;
+    const won = (d) => Math.round(d * 1450).toLocaleString('ko-KR');
+    const recon = st.recon || {};
+    const months = Object.keys(recon).sort().reverse().slice(0, 3);
+    if (S.aiReconBusy) {
+      re.textContent = '실제 사용량 조회 중…';
+      return;
+    }
+    if (!st.adminHas) {
+      re.textContent = 'Admin 키를 저장하면 월 1회 자동으로 비교합니다.';
+      return;
+    }
+    if (!months.length) {
+      re.textContent = '아직 비교 기록이 없습니다. "지금 비교"를 눌러보세요.';
+      return;
+    }
+    re.innerHTML = months
+      .map((m) => {
+        const r = recon[m];
+        const diff = r.actualCost - r.appCost;
+        const warn = Math.abs(diff) > 0.01 && r.appCost > 0 ? ' ⚠' : '';
+        return `${m}: 앱 $${r.appCost.toFixed(3)} / 실제 $${r.actualCost.toFixed(3)} (차이 ${diff >= 0 ? '+' : ''}$${diff.toFixed(3)})${warn}<br><span class="muted">　조직 전체 $${(r.actualTotal ?? r.actualCost).toFixed(3)} (약 ${won(r.actualTotal ?? r.actualCost)}원)</span>`;
+      })
+      .join('<br>');
   };
   const callStatusUI = async () => {
     const el2 = $('#s-callst', body);
@@ -2438,6 +2485,29 @@ async function openSettings(startPage = null) {
       const res = r.ok ? r.data : { ok: false, error: r.error };
       if (!res.ok) return toast(res.error || '충전액을 적용하지 못했습니다.');
       toast(+v > 0 ? `충전액 $${+v} 적용 — 지금부터 쓴 금액을 빼서 잔액을 보여줍니다.` : '충전액을 지웠습니다.');
+      return aiStatusUI();
+    }
+    if (e.target.closest('[data-aiadmin]')) {
+      const v = $('#s-aiadmin', body).value;
+      const r = await window.api.ai.setAdminKey(v);
+      const res = r.ok ? r.data : { ok: false, error: r.error };
+      if (!res.ok) return toast(res.error);
+      $('#s-aiadmin', body).value = '';
+      toast(v.trim() ? 'Admin 키를 저장했습니다.' : 'Admin 키를 지웠습니다.');
+      return aiStatusUI();
+    }
+    if (e.target.closest('[data-airecon]')) {
+      if (S.aiReconBusy) return;
+      S.aiReconBusy = true;
+      renderReconUI({ adminHas: true, recon: {} });
+      const r = await window.api.ai.reconcile();
+      S.aiReconBusy = false;
+      const res = r.ok ? r.data : { ok: false, error: r.error };
+      if (!res.ok) {
+        toast(res.error || '비교에 실패했습니다.');
+        return aiStatusUI();
+      }
+      toast(`${res.month} 비교 완료 — 앱 $${res.appCost.toFixed(3)} / 실제 $${res.actualCost.toFixed(3)}`);
       return aiStatusUI();
     }
     if (e.target.closest('[data-calldir]')) {
