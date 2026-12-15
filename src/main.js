@@ -313,6 +313,35 @@ app.whenReady().then(() => {
       return { moved, from };
     })
   );
+  // 명함 폴더에서 리멤버 명함 파일을 최신 keep개만 남기고 삭제
+  ipcMain.handle(
+    'contacts:cleanup',
+    wrap((folder, keep) => {
+      if (!folder || !fs.existsSync(folder)) return { deleted: [] };
+      const k = Math.max(1, keep || 3);
+      const re = /(개인명함첩|리멤버).*\.(xlsx|xlsm|xls|csv)$/i;
+      const files = fs
+        .readdirSync(folder)
+        .filter((f) => !f.startsWith('~$') && re.test(f))
+        .map((f) => {
+          try {
+            return { f, m: fs.statSync(path.join(folder, f)).mtimeMs };
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean)
+        .sort((a, b) => b.m - a.m);
+      const deleted = [];
+      for (const { f } of files.slice(k)) {
+        try {
+          fs.rmSync(path.join(folder, f), { force: true });
+          deleted.push(f);
+        } catch {}
+      }
+      return { deleted };
+    })
+  );
   ipcMain.handle('g:setClient', wrap((id, secret) => google.setClient(id, secret)));
   ipcMain.handle(
     'g:connect',
