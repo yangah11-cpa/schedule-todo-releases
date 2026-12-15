@@ -726,8 +726,9 @@ tr.tv-me td { background: #EFF5F7; }
 .ct-t col.c-nm { width: 76px; }
 .ct-t col.c-title { width: 94px; }
 .ct-t col.c-ph { width: 132px; }
-.ct-t col.c-dept { width: 17%; }
-.ct-t col.c-em { width: 26%; }
+.ct-t col.c-dept { width: 13%; }
+.ct-t col.c-em { width: 20%; }
+.ct-t col.c-addr { width: 24%; }
 .ct-cell { padding: 7px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); user-select: text; -webkit-user-select: text; }
 .ct-t tbody tr { cursor: default; }
 .ct-t tbody tr:hover { background: #F4F8F9; }

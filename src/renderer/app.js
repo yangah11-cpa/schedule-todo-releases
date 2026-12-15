@@ -3472,8 +3472,8 @@ function renderContactsTab() {
     </div>
     <div class="ct-tablewrap">
       <table class="ct-t">
-        <colgroup><col class="c-co"><col class="c-nm"><col class="c-dept"><col class="c-title"><col class="c-em"><col class="c-ph"></colgroup>
-        <thead><tr><th>회사</th><th>이름</th><th>부서</th><th>직함</th><th>메일주소</th><th>핸드폰</th></tr></thead>
+        <colgroup><col class="c-co"><col class="c-nm"><col class="c-dept"><col class="c-title"><col class="c-em"><col class="c-ph"><col class="c-addr"></colgroup>
+        <thead><tr><th>회사</th><th>이름</th><th>부서</th><th>직함</th><th>메일주소</th><th>핸드폰</th><th>근무지 주소</th></tr></thead>
         <tbody id="ctRows"></tbody>
       </table>
     </div>
@@ -3520,10 +3520,11 @@ function ctRenderRows() {
       <td class="ct-cell ct-mut" title="${h(c.title)}">${mk(c.title)}</td>
       <td class="ct-cell ct-em" title="${h(c.email)}">${mk(c.email)}</td>
       <td class="ct-cell" title="${h(c.mobile)}">${mk(c.mobile)}</td>
+      <td class="ct-cell ct-mut" title="${h(c.addr)}">${mk(c.addr)}</td>
     </tr>`
       )
       .join('') ||
-    `<tr><td colspan="6" class="ct-empty">${list.length ? '검색 결과가 없습니다.' : '연락처가 없습니다. "📥 엑셀 불러오기"로 명함첩 엑셀을 올리세요.'}</td></tr>`;
+    `<tr><td colspan="7" class="ct-empty">${list.length ? '검색 결과가 없습니다.' : '연락처가 없습니다. "📥 엑셀 불러오기"로 명함첩 엑셀을 올리세요.'}</td></tr>`;
   const cnt = $('#ctCnt');
   if (cnt) cnt.textContent = q ? `${hit.length} / ${list.length}명` : `${list.length}명`;
 }
