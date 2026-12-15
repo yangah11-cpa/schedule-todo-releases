@@ -3498,6 +3498,7 @@ function renderContactsTab() {
       <span class="ct-cnt" id="ctCnt"></span>
       <button type="button" class="btn" data-ctimport>📥 엑셀 불러오기</button>
     </div>
+    ${ctAutoBar()}
     <div class="ct-tablewrap">
       <table class="ct-t">
         <colgroup><col class="c-co"><col class="c-nm"><col class="c-dept"><col class="c-title"><col class="c-em"><col class="c-ph"><col class="c-addr"></colgroup>
@@ -3515,6 +3516,18 @@ function renderContactsTab() {
   } else {
     CT.sel = null;
   }
+}
+
+function ctAutoBar() {
+  const c = ctAutoCfg();
+  const WD = ['일', '월', '화', '수', '목', '금', '토'];
+  const last = c.lastFile ? `최근: ${h(c.lastFile)}` : '최근 반영 없음';
+  return `<div class="ct-auto">
+    <label class="ct-sw"><input type="checkbox" id="ctAutoOn" ${c.on ? 'checked' : ''}> 자동 반영</label>
+    <span class="ct-amut">매주 ${WD[c.weekday ?? 2]} ${String(c.hour ?? 12).padStart(2, '0')}:00 · ${h(c.folder || '(폴더 미지정)')} · ${last}</span>
+    <button type="button" class="btn sm" data-ctnow>지금 반영</button>
+    <button type="button" class="btn sm" data-ctfolder>폴더 변경</button>
+  </div>`;
 }
 
 function ctRenderRows() {
@@ -3638,20 +3651,8 @@ function ctParseSheet(rows) {
   return out;
 }
 
-async function importContacts() {
-  let r;
-  try {
-    r = await window.api.contacts.import();
-  } catch (e) {
-    return toast('엑셀을 불러오지 못했습니다: ' + (e.message || e));
-  }
-  if (!r || !r.ok) return toast('엑셀을 읽지 못했습니다: ' + (r?.error || '알 수 없는 오류'));
-  const d = r.data;
-  if (!d) return; // 취소
-  if (d.error) return toast('엑셀을 읽지 못했습니다: ' + d.error);
-  const sheet = (d.sheets || []).find((s) => s.rows && s.rows.length) || d.sheets?.[0];
-  const parsed = ctParseSheet(sheet?.rows || []);
-  if (!parsed.length) return toast('연락처를 찾지 못했습니다. (회사·이름·메일 등 머리글이 있는지 확인하세요)');
+// 파싱된 연락처를 병합(같은 사람=이름+회사 갱신, 새 사람 추가)
+function mergeContacts(parsed) {
   const list = contacts();
   const byKey = new Map(list.map((c) => [ctKey(c), c]));
   let add = 0;
@@ -3669,10 +3670,80 @@ async function importContacts() {
     }
   }
   list.sort((a, b) => (a.co || '').localeCompare(b.co || '', 'ko') || (a.name || '').localeCompare(b.name || '', 'ko'));
-  _ctIdx = null; // 메일 탭 연락처 색인 무효화 (다음 렌더 때 이름·회사 반영)
+  _ctIdx = null; // 메일 탭 연락처 색인 무효화
+  return { add, upd, total: list.length };
+}
+
+// 자동 반영 설정
+const ctAutoCfg = () =>
+  ((S.data.settings ||= {}).contactsAuto ||= { on: true, folder: 'C:\\Users\\yanga\\OneDrive\\문서\\명함', weekday: 2, hour: 12, lastRun: 0, lastFile: '', lastMtime: 0 });
+const ctLastDue = (weekday, hour) => {
+  const now = new Date();
+  const d = new Date(now);
+  d.setHours(hour, 0, 0, 0);
+  d.setDate(d.getDate() - ((d.getDay() - weekday + 7) % 7));
+  if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 7);
+  return d.getTime();
+};
+
+// 폴더의 최신 엑셀을 읽어 병합
+async function autoImportContacts({ force } = {}) {
+  const c = ctAutoCfg();
+  if (!c.folder) return { ok: false, msg: '폴더가 지정되지 않았습니다.' };
+  let r;
+  try {
+    r = await window.api.contacts.newest(c.folder);
+  } catch (e) {
+    return { ok: false, msg: e.message || String(e) };
+  }
+  if (!r || !r.ok) return { ok: false, msg: r?.error || '폴더를 읽지 못했습니다.' };
+  const d = r.data;
+  if (!d) return { ok: false, msg: '폴더에 엑셀 파일이 없습니다.' };
+  if (d.noFolder) return { ok: false, msg: '폴더를 찾을 수 없습니다: ' + c.folder };
+  if (d.error) return { ok: false, msg: '엑셀 읽기 실패: ' + d.error };
+  if (!force && d.fileName === c.lastFile && d.mtime === c.lastMtime) return { ok: true, skipped: true, fileName: d.fileName };
+  const sheet = (d.sheets || []).find((s) => s.rows && s.rows.length) || d.sheets?.[0];
+  const parsed = ctParseSheet(sheet?.rows || []);
+  if (!parsed.length) return { ok: false, msg: '명함 형식을 인식하지 못했습니다: ' + d.fileName };
+  const m = mergeContacts(parsed);
+  c.lastFile = d.fileName;
+  c.lastMtime = d.mtime;
+  save();
+  if (!$('#contactsView').hidden) renderContactsTab();
+  return { ok: true, fileName: d.fileName, ...m };
+}
+
+// 스케줄 확인: 매주 지정 요일·시각이 지났고 아직 반영 안 했으면 자동 실행
+function ctAutoTick() {
+  const c = ctAutoCfg();
+  if (!c.on || !c.folder) return;
+  const due = ctLastDue(c.weekday ?? 2, c.hour ?? 12);
+  if ((c.lastRun || 0) >= due) return;
+  c.lastRun = due;
+  save();
+  autoImportContacts({}).then((res) => {
+    if (res.ok && !res.skipped && (res.add || res.upd)) toast(`명함 자동 반영: ${res.add}명 추가, ${res.upd}명 갱신`);
+  });
+}
+
+async function importContacts() {
+  let r;
+  try {
+    r = await window.api.contacts.import();
+  } catch (e) {
+    return toast('엑셀을 불러오지 못했습니다: ' + (e.message || e));
+  }
+  if (!r || !r.ok) return toast('엑셀을 읽지 못했습니다: ' + (r?.error || '알 수 없는 오류'));
+  const d = r.data;
+  if (!d) return; // 취소
+  if (d.error) return toast('엑셀을 읽지 못했습니다: ' + d.error);
+  const sheet = (d.sheets || []).find((s) => s.rows && s.rows.length) || d.sheets?.[0];
+  const parsed = ctParseSheet(sheet?.rows || []);
+  if (!parsed.length) return toast('연락처를 찾지 못했습니다. (회사·이름·메일 등 머리글이 있는지 확인하세요)');
+  const m = mergeContacts(parsed);
   save();
   renderContactsTab();
-  toast(`엑셀 반영: ${add}명 추가, ${upd}명 갱신 (총 ${list.length}명)`);
+  toast(`엑셀 반영: ${m.add}명 추가, ${m.upd}명 갱신 (총 ${m.total}명)`);
 }
 
 function bindContactsTab() {
@@ -3681,10 +3752,32 @@ function bindContactsTab() {
     if (e.target.id === 'ctQ') {
       CT.q = e.target.value;
       ctRenderRows();
+    } else if (e.target.id === 'ctAutoOn') {
+      ctAutoCfg().on = e.target.checked;
+      save();
+      toast(e.target.checked ? '명함 자동 반영을 켰습니다.' : '명함 자동 반영을 껐습니다.');
     }
   });
-  v.addEventListener('click', (e) => {
+  v.addEventListener('click', async (e) => {
     if (e.target.closest('[data-ctimport]')) return importContacts();
+    if (e.target.closest('[data-ctnow]')) {
+      toast('폴더에서 최신 명함 파일을 확인 중…');
+      const res = await autoImportContacts({ force: true });
+      if (!res.ok) return toast(res.msg || '반영하지 못했습니다.');
+      if (res.skipped) return toast('새 파일이 없습니다. (이미 최신)');
+      renderContactsTab();
+      return toast(`반영 완료: ${res.add}명 추가, ${res.upd}명 갱신 (${h(res.fileName)})`);
+    }
+    if (e.target.closest('[data-ctfolder]')) {
+      const r = await window.api.contacts.pickFolder();
+      if (!r || !r.ok || !r.data) return;
+      ctAutoCfg().folder = r.data;
+      ctAutoCfg().lastFile = '';
+      ctAutoCfg().lastMtime = 0;
+      save();
+      renderContactsTab();
+      return toast('폴더를 변경했습니다: ' + r.data);
+    }
     if (e.target.closest('[data-ctclose]')) {
       CT.sel = null;
       $('#ctDetail').hidden = true;
@@ -5151,6 +5244,8 @@ async function init() {
   bindAuditTab();
   bindMemoTab();
   bindContactsTab();
+  ctAutoTick(); // 앱 시작 시 한 번 확인
+  setInterval(ctAutoTick, 15 * 60 * 1000); // 15분마다 스케줄 확인
   window.api.memo.imgBase().then((r) => {
     if (r.ok) memoImgBase = r.data;
     if (!$('#memoView').hidden) renderMemoTab();

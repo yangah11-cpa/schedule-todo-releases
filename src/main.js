@@ -249,6 +249,37 @@ app.whenReady().then(() => {
       }
     })
   );
+  // 폴더에서 가장 최신 엑셀 파일을 찾아 읽기 (명함 자동 반영용)
+  ipcMain.handle(
+    'contacts:newest',
+    wrap((folder) => {
+      if (!folder || !fs.existsSync(folder)) return { noFolder: true };
+      const exts = ['.xlsx', '.xlsm', '.xls', '.csv'];
+      const files = fs.readdirSync(folder).filter((f) => exts.includes(path.extname(f).toLowerCase()) && !f.startsWith('~$'));
+      if (!files.length) return null;
+      let best = null;
+      for (const f of files) {
+        try {
+          const st = fs.statSync(path.join(folder, f));
+          if (!best || st.mtimeMs > best.mtime) best = { fileName: f, full: path.join(folder, f), mtime: st.mtimeMs };
+        } catch {}
+      }
+      if (!best) return null;
+      const { readSheetFile } = require('./sheetfile');
+      try {
+        return { fileName: best.fileName, mtime: best.mtime, sheets: readSheetFile(best.full) };
+      } catch (e) {
+        return { error: e.message, fileName: best.fileName };
+      }
+    })
+  );
+  ipcMain.handle(
+    'contacts:pickFolder',
+    wrap(async () => {
+      const r = await dialog.showOpenDialog(win, { title: '명함 폴더 선택', properties: ['openDirectory'] });
+      return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+    })
+  );
   ipcMain.handle('g:setClient', wrap((id, secret) => google.setClient(id, secret)));
   ipcMain.handle(
     'g:connect',

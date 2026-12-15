@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   drive: { save: call('drive:save'), load: call('drive:load') },
   team: { open: call('team:open') },
   audit: { open: call('audit:open'), export: call('audit:export') },
-  contacts: { import: call('contacts:import') },
+  contacts: { import: call('contacts:import'), newest: call('contacts:newest'), pickFolder: call('contacts:pickFolder') },
   clipText: call('clip:text'),
   memo: { img: call('memo:img'), imgBase: call('memo:imgBase'), imgDel: call('memo:imgDel'), imgGc: call('memo:imgGc'),
     attach: call('memo:attach'), attachData: call('memo:attachData'), pickFiles: call('memo:pickFiles'), fileOpen: call('memo:fileOpen'), fileSaveAs: call('memo:fileSaveAs'), fileGc: call('memo:fileGc'),
