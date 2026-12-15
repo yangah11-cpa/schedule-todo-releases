@@ -1112,6 +1112,20 @@ const normTitle = (t) => String(t || '').replace(/\s+/g, ' ').trim();
 const stripCorp = (t) => normTitle(t).replace(/^(\(주\)|㈜|주식회사|\(유\)|유한회사)\s*/, '').replace(/\s*(\(주\)|㈜|주식회사)(?=\s|$)/, '');
 const firstToken = (t) => stripCorp(t).split(' ')[0] || '';
 
+/** 제목의 회사 이름으로 연락처에서 근무지 주소를 찾는다 (제목 첫 단어 = 회사명 기준) */
+function contactAddrForTitle(title) {
+  const key = normTitle(title || '');
+  if (key.length < 2) return '';
+  const tok = firstToken(key);
+  const flat = stripCorp(key).replace(/\s/g, '');
+  for (const c of contacts()) {
+    if (!c.co || !c.addr) continue;
+    const co = stripCorp(normTitle(c.co)).replace(/\s/g, '');
+    if (co.length >= 2 && (co === tok || flat.startsWith(co))) return c.addr.trim();
+  }
+  return '';
+}
+
 /** 이전 일정의 장소·참여 인원을 제목별로 기록 (최근 400개) */
 function remember(title, place, people, at = Date.now()) {
   const key = normTitle(title);
@@ -1209,7 +1223,7 @@ function openEventDialog({ ev = null, g = null, date = null, occ = null, preset 
     memo: src?.memo || '',
   };
   // 새 일정일 때만 자동 채우기. 사용자가 직접 고친 칸은 건드리지 않음
-  const auto = { on: !src, placeTouched: false, peopleTouched: false, from: null, filledPlace: false, filledPeople: false };
+  const auto = { on: !src, placeTouched: false, peopleTouched: false, from: null, fromContact: false, filledPlace: false, filledPeople: false };
   if (preset && !src) {
     Object.assign(f, preset);
     if (preset.place) auto.placeTouched = true;
@@ -1285,7 +1299,9 @@ function openEventDialog({ ev = null, g = null, date = null, occ = null, preset 
       ${
         auto.from
           ? `<div class="note" id="e-autonote">이전 일정 "${h(auto.from)}"을(를) 참고해 ${[auto.filledPlace && '장소', auto.filledPeople && '참여 인원'].filter(Boolean).join('·')}을(를) 채웠습니다. <button type="button" class="linkbtn" data-autoclear>지우기</button></div>`
-          : ''
+          : auto.fromContact
+            ? `<div class="note" id="e-autonote">연락처의 근무지 주소로 장소를 채웠습니다. <button type="button" class="linkbtn" data-autoclear>지우기</button></div>`
+            : ''
       }
       <div class="fld"><label class="lbl" for="e-place">장소</label><input class="inp" id="e-place" list="dl-places" value="${h(f.place)}" placeholder="장소 또는 주소" ${readonly ? 'disabled' : ''}>
         <datalist id="dl-places">${knownPlaces().map((p) => `<option value="${h(p)}"></option>`).join('')}</datalist></div>
@@ -1380,6 +1396,7 @@ function openEventDialog({ ev = null, g = null, date = null, occ = null, preset 
       changed = true;
     }
     auto.from = null;
+    auto.fromContact = false;
     if (m) {
       if (!auto.placeTouched && !f.place && m.place) {
         f.place = m.place;
@@ -1391,6 +1408,16 @@ function openEventDialog({ ev = null, g = null, date = null, occ = null, preset 
       }
       if (auto.filledPlace || auto.filledPeople) {
         auto.from = m.title;
+        changed = true;
+      }
+    }
+    // 이전 일정으로 장소를 못 채웠으면 연락처의 근무지 주소로 보완
+    if (!auto.placeTouched && !f.place) {
+      const addr = contactAddrForTitle(f.title);
+      if (addr) {
+        f.place = addr;
+        auto.filledPlace = true;
+        auto.fromContact = true;
         changed = true;
       }
     }
@@ -1500,6 +1527,7 @@ function openEventDialog({ ev = null, g = null, date = null, occ = null, preset 
       if (auto.filledPeople) f.people = [];
       auto.on = false;
       auto.from = null;
+      auto.fromContact = false;
       draw();
     }
   });
@@ -3641,6 +3669,7 @@ async function importContacts() {
     }
   }
   list.sort((a, b) => (a.co || '').localeCompare(b.co || '', 'ko') || (a.name || '').localeCompare(b.name || '', 'ko'));
+  _ctIdx = null; // 메일 탭 연락처 색인 무효화 (다음 렌더 때 이름·회사 반영)
   save();
   renderContactsTab();
   toast(`엑셀 반영: ${add}명 추가, ${upd}명 갱신 (총 ${list.length}명)`);
@@ -6022,6 +6051,33 @@ async function renderAiMeter(refresh = true) {
 }
 setInterval(() => renderAiMeter(), 5 * 60 * 1000);
 const phoneKey = (n) => String(n || '').replace(/\D/g, '').replace(/^82/, '0').slice(-8);
+// 연락처(메일/번호) 색인 — 메일 탭에서 발신자를 이름·회사로 채우기
+let _ctIdx = null;
+function ctIndex() {
+  if (_ctIdx) return _ctIdx;
+  const byEmail = new Map();
+  const byPhone = new Map();
+  for (const c of contacts()) {
+    if (c.email) byEmail.set(c.email.trim().toLowerCase(), c);
+    for (const p of [c.mobile, c.tel]) {
+      const k = phoneKey(p);
+      if (k.length >= 7 && !byPhone.has(k)) byPhone.set(k, c);
+    }
+  }
+  _ctIdx = { byEmail, byPhone };
+  return _ctIdx;
+}
+function ctMatchMail(m) {
+  const idx = ctIndex();
+  if (m.source === 'mail') {
+    const e = (m.fromAddr || '').trim().toLowerCase();
+    return (e && idx.byEmail.get(e)) || null;
+  }
+  const k = phoneKey(m.fromAddr);
+  return (k.length >= 7 && idx.byPhone.get(k)) || null;
+}
+// 발신자 표시: 이름 · 회사 (연락처 매칭 시 이름 포함)
+const coLabel = (co) => (co.person ? (co.name ? `${co.person} · ${co.name}` : co.person) : co.name || '');
 function mvClients() {
   return [...companyNames(), ...Object.values(mvState().domains)];
 }
@@ -6067,8 +6123,11 @@ function mvItems() {
       x.sum = ar ? (x.aiSum ||= aiToSum(ar, x.rule)) : x.rule;
       const ov = v.over[m.id];
       const pk = m.source === 'sms' || m.source === 'call' ? phoneKey(m.fromAddr) : '';
+      const cm = ov ? null : ctMatchMail(m); // 연락처(메일/번호) 매칭
       x.co = ov
         ? { name: ov, by: 'user' }
+        : cm
+          ? { name: (cm.co || '').trim(), by: 'contact-db', person: cm.name }
         : pk && v.phones[pk]
           ? { name: v.phones[pk], by: 'phone' }
         : x.sum.cat === 'auto'
@@ -6076,8 +6135,8 @@ function mvItems() {
           : m.company
             ? { name: m.company, by: 'contact' }
             : companyOf(x.mailForCo, clients, v.domains);
-      // AI가 찾은 회사: 규칙으로 못 찾았을 때만
-      if (!ov && x.sum.ai && x.sum.company && x.sum.cat !== 'auto' && (!x.co.name || x.co.by === 'domain-raw')) x.co = { name: x.sum.company, by: 'ai' };
+      // AI가 찾은 회사: 규칙으로 못 찾았고 연락처 매칭도 없을 때만
+      if (!ov && x.co.by !== 'contact-db' && x.sum.ai && x.sum.company && x.sum.cat !== 'auto' && (!x.co.name || x.co.by === 'domain-raw')) x.co = { name: x.sum.company, by: 'ai' };
       x.done = !!v.done[m.id];
       x.work = workOf(x, ar);
       if (m.source === 'call' && m.pending) {
@@ -6330,7 +6389,7 @@ function renderMailView() {
         <div class="mv-it"><div class="mv-r1"><b>${srcIcon(srcOf(x))}${h(x.mail.from || '')}</b><span>${x.more ? `<i class="mv-more">+${x.more}</i> ` : ''}${h((x.mail.received || '').slice(11, 16))}${x.done ? ' ✓완료' : ''}</span></div>
           <div class="mv-sub ${x.mail.unread ? '' : 'read'}">${h(x.sum.title)}</div>
           ${x.sum.gist && !x.sum.gist.startsWith(x.sum.title.replace(/…$/, '')) ? `<div class="mv-g">${h(x.sum.gist)}</div>` : ''}
-          <div class="mv-tags">${x.co.name ? `<span class="mv-co-t">${h(x.co.name)}</span>` : ''}${due ? `<span class="mv-tag d">📅 ${h(dueTxt(due))}</span>` : ''}${ats ? `<span class="mv-tag">📎 ${ats === 1 ? h(x.sum.atts[0]) : ats}</span>` : ''}${x.sum.requests.length ? `<span class="mv-tag">요청 ${x.sum.requests.length}</span>` : ''}</div>
+          <div class="mv-tags">${x.co.person || x.co.name ? `<span class="mv-co-t">${h(coLabel(x.co))}</span>` : ''}${due ? `<span class="mv-tag d">📅 ${h(dueTxt(due))}</span>` : ''}${ats ? `<span class="mv-tag">📎 ${ats === 1 ? h(x.sum.atts[0]) : ats}</span>` : ''}${x.sum.requests.length ? `<span class="mv-tag">요청 ${x.sum.requests.length}</span>` : ''}</div>
         </div></div>`;
     })
     .join('');
@@ -6342,7 +6401,7 @@ function renderMailView() {
     const hits = (x.rule || x.sum).dues.flatMap((d) => d.hits || []);
     const readAtts = new Set([].concat(x.mail.attText || []).map((a) => a.name));
     det = `<div class="mv-dh"><div style="flex:1;min-width:0"><h2>${h(x.sum.title)}</h2>
-        <div class="mv-m">${x.co.name ? `<span class="mv-co-t">${h(x.co.name)}</span> ` : ''}${h(x.mail.from || '')}${x.mail.source === 'call' ? (x.mail.fromAddr && x.mail.from !== fmtPhone(x.mail.fromAddr) ? ` (${h(fmtPhone(x.mail.fromAddr))})` : '') : x.mail.fromAddr && !/^\/o=/i.test(x.mail.fromAddr) && x.mail.fromAddr !== x.mail.from ? ` &lt;${h(x.mail.fromAddr)}&gt;` : ''} · ${h(fmtDay((x.mail.received || '').slice(0, 10)).replace(/^(오늘|어제) · /, ''))} ${h((x.mail.received || '').slice(11, 16))} · <button type="button" class="linkbtn" data-mvco>${x.co.name ? '회사 바꾸기' : '회사 지정'}</button></div></div>
+        <div class="mv-m">${x.co.person || x.co.name ? `<span class="mv-co-t">${h(coLabel(x.co))}</span> ` : ''}${h(x.mail.from || '')}${x.mail.source === 'call' ? (x.mail.fromAddr && x.mail.from !== fmtPhone(x.mail.fromAddr) ? ` (${h(fmtPhone(x.mail.fromAddr))})` : '') : x.mail.fromAddr && !/^\/o=/i.test(x.mail.fromAddr) && x.mail.fromAddr !== x.mail.from ? ` &lt;${h(x.mail.fromAddr)}&gt;` : ''} · ${h(fmtDay((x.mail.received || '').slice(0, 10)).replace(/^(오늘|어제) · /, ''))} ${h((x.mail.received || '').slice(11, 16))} · <button type="button" class="linkbtn" data-mvco>${x.co.name ? '회사 바꾸기' : '회사 지정'}</button></div></div>
         ${
           x.mail.source === 'sms'
             ? `<span class="mv-srcpill">${srcIcon('sms')}휴대폰 문자</span>`
