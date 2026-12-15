@@ -3609,9 +3609,11 @@ async function importContacts() {
   } catch (e) {
     return toast('엑셀을 불러오지 못했습니다: ' + (e.message || e));
   }
-  if (!r) return; // 취소
-  if (r.error) return toast('엑셀을 읽지 못했습니다: ' + r.error);
-  const sheet = (r.sheets || []).find((s) => s.rows && s.rows.length) || r.sheets?.[0];
+  if (!r || !r.ok) return toast('엑셀을 읽지 못했습니다: ' + (r?.error || '알 수 없는 오류'));
+  const d = r.data;
+  if (!d) return; // 취소
+  if (d.error) return toast('엑셀을 읽지 못했습니다: ' + d.error);
+  const sheet = (d.sheets || []).find((s) => s.rows && s.rows.length) || d.sheets?.[0];
   const parsed = ctParseSheet(sheet?.rows || []);
   if (!parsed.length) return toast('연락처를 찾지 못했습니다. (회사·이름·메일 등 머리글이 있는지 확인하세요)');
   const list = contacts();

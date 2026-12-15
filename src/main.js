@@ -194,26 +194,6 @@ app.whenReady().then(() => {
     writeJsonAtomic(dataFile, d);
     return true;
   });
-  ipcMain.handle(
-    'contacts:import',
-    wrap(async () => {
-      const r = process.env.ST_CONTACTS_FILE
-        ? { canceled: false, filePaths: [process.env.ST_CONTACTS_FILE] }
-        : await dialog.showOpenDialog(win, {
-            title: '명함첩 엑셀 선택',
-            filters: [{ name: '엑셀', extensions: ['xlsx', 'xlsm', 'xls', 'csv'] }],
-            properties: ['openFile'],
-          });
-      if (r.canceled || !r.filePaths.length) return null;
-      const { readSheetFile } = require('./sheetfile');
-      const f = r.filePaths[0];
-      try {
-        return { fileName: path.basename(f), sheets: readSheetFile(f) };
-      } catch (e) {
-        return { error: e.message };
-      }
-    })
-  );
   ipcMain.handle('data:export', async (_e, d) => {
     const r = await dialog.showSaveDialog(win, {
       title: '데이터 내보내기',
@@ -249,6 +229,26 @@ app.whenReady().then(() => {
     }
   };
   ipcMain.handle('g:status', wrap(() => google.status()));
+  ipcMain.handle(
+    'contacts:import',
+    wrap(async () => {
+      const r = process.env.ST_CONTACTS_FILE
+        ? { canceled: false, filePaths: [process.env.ST_CONTACTS_FILE] }
+        : await dialog.showOpenDialog(win, {
+            title: '명함첩 엑셀 선택',
+            filters: [{ name: '엑셀', extensions: ['xlsx', 'xlsm', 'xls', 'csv'] }],
+            properties: ['openFile'],
+          });
+      if (r.canceled || !r.filePaths.length) return null;
+      const { readSheetFile } = require('./sheetfile');
+      const f = r.filePaths[0];
+      try {
+        return { fileName: path.basename(f), sheets: readSheetFile(f) };
+      } catch (e) {
+        return { error: e.message };
+      }
+    })
+  );
   ipcMain.handle('g:setClient', wrap((id, secret) => google.setClient(id, secret)));
   ipcMain.handle(
     'g:connect',
