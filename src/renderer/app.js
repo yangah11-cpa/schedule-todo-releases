@@ -3493,9 +3493,13 @@ function ctRenderRows() {
   const tb = $('#ctRows');
   if (!tb) return;
   const list = contacts();
-  const q = CT.q.trim().toLowerCase();
-  const hit = (q
-    ? list.filter((c) => ['co', 'name', 'dept', 'title', 'email', 'mobile', 'tel', 'addr'].some((k) => (c[k] || '').toLowerCase().includes(q)))
+  // 띄어쓰기로 여러 단어를 치면 각 단어가 어느 항목이든 모두 걸리는 연락처만(회사+이름 함께 검색)
+  const terms = CT.q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = (terms.length
+    ? list.filter((c) => {
+        const fields = ['co', 'name', 'dept', 'title', 'email', 'mobile', 'tel', 'addr'].map((k) => (c[k] || '').toLowerCase());
+        return terms.every((t) => fields.some((f) => f.includes(t)));
+      })
     : list.slice()
   ).sort((a, b) => {
     const ac = (a.co || '').trim();
@@ -3503,12 +3507,10 @@ function ctRenderRows() {
     if (!ac !== !bc) return ac ? -1 : 1; // 회사 빈 값은 맨 아래로
     return ac.localeCompare(bc, 'ko') || (a.name || '').localeCompare(b.name || '', 'ko');
   });
+  const reTerms = terms.length ? new RegExp('(' + terms.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi') : null;
   const mk = (s) => {
-    s = s || '';
-    if (!q) return h(s);
-    const i = s.toLowerCase().indexOf(q);
-    if (i < 0) return h(s);
-    return h(s.slice(0, i)) + '<mark>' + h(s.slice(i, i + q.length)) + '</mark>' + h(s.slice(i + q.length));
+    const e = h(s || '');
+    return reTerms ? e.replace(reTerms, '<mark>$1</mark>') : e;
   };
   tb.innerHTML =
     hit
@@ -3526,7 +3528,7 @@ function ctRenderRows() {
       .join('') ||
     `<tr><td colspan="7" class="ct-empty">${list.length ? '검색 결과가 없습니다.' : '연락처가 없습니다. "📥 엑셀 불러오기"로 명함첩 엑셀을 올리세요.'}</td></tr>`;
   const cnt = $('#ctCnt');
-  if (cnt) cnt.textContent = q ? `${hit.length} / ${list.length}명` : `${list.length}명`;
+  if (cnt) cnt.textContent = terms.length ? `${hit.length} / ${list.length}명` : `${list.length}명`;
 }
 
 function ctShowDetail(id) {
