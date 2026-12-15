@@ -4039,9 +4039,30 @@ async function memoSaveDataImgs() {
     if (r.ok) {
       im.dataset.mimg = r.data.name;
       im.src = r.data.url;
+      memoFitBox(im);
     } else im.remove();
   }
   memoSaveSoon();
+}
+/** 그림이 원본 크기로 보이도록 글상자 폭을 자동으로 넓힘 (캔버스 안에서, 줄이지는 않음) */
+function memoFitBox(im) {
+  if (!im || im.dataset.w) return; // 작게/중간으로 지정한 그림은 그대로
+  const box = im.closest('.mbox');
+  const canvas = $('#memoCanvas');
+  if (!box || !canvas) return;
+  const go = () => {
+    const deficit = im.naturalWidth - im.clientWidth; // 축소된 만큼
+    if (deficit <= 1) return;
+    const avail = canvas.clientWidth - box.offsetLeft - 16; // 캔버스를 벗어나지 않게
+    const want = box.offsetWidth + deficit + 6;
+    const w = Math.min(want, Math.max(box.offsetWidth, avail));
+    if (w > box.offsetWidth) {
+      box.style.width = `${Math.round(w)}px`;
+      memoSaveSoon();
+    }
+  };
+  if (im.complete && im.naturalWidth) go();
+  else im.addEventListener('load', go, { once: true });
 }
 async function memoInsertFiles(files) {
   const imgs = [...files].filter((f) => /^image\//.test(f.type));
@@ -4060,6 +4081,8 @@ async function memoInsertFiles(files) {
     }
     memoBox()?.focus();
     document.execCommand('insertHTML', false, `<img data-mimg="${r.data.name}" src="${r.data.url}"><br>`);
+    const im = memoBox()?.querySelector(`img[data-mimg="${r.data.name}"]`);
+    if (im) memoFitBox(im);
   }
   memoSaveSoon();
   return true;
@@ -4091,7 +4114,10 @@ function memoImgBar(im) {
     if (w === undefined) return;
     if (w === 'del') im.remove();
     else if (w) im.dataset.w = w;
-    else delete im.dataset.w;
+    else {
+      delete im.dataset.w;
+      memoFitBox(im);
+    }
     memoImgBar(null);
     memoSaveSoon();
   });
