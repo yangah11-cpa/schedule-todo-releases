@@ -3497,7 +3497,12 @@ function ctRenderRows() {
   const hit = (q
     ? list.filter((c) => ['co', 'name', 'dept', 'title', 'email', 'mobile', 'tel', 'addr'].some((k) => (c[k] || '').toLowerCase().includes(q)))
     : list.slice()
-  ).sort((a, b) => (a.co || '').localeCompare(b.co || '', 'ko') || (a.name || '').localeCompare(b.name || '', 'ko'));
+  ).sort((a, b) => {
+    const ac = (a.co || '').trim();
+    const bc = (b.co || '').trim();
+    if (!ac !== !bc) return ac ? -1 : 1; // 회사 빈 값은 맨 아래로
+    return ac.localeCompare(bc, 'ko') || (a.name || '').localeCompare(b.name || '', 'ko');
+  });
   const mk = (s) => {
     s = s || '';
     if (!q) return h(s);
