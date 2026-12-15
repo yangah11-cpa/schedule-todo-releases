@@ -128,7 +128,7 @@ const PUSH_LIST_TITLE = '일정&할일 알림 연결 (지우지 마세요)';
 const LUNAR_YEARS = 10;
 
 const S = {
-  tab: { '#todo': 'todo', '#mail': 'mail', '#team': 'team' }[location.hash] || 'cal',
+  tab: { '#todo': 'todo', '#team': 'team' }[location.hash] || 'cal',
   mailSum: store.get('st.mailsum', null),
   mailDone: store.get('st.maildone', {}),
   cursor: D.today(),
@@ -1663,8 +1663,8 @@ function bind() {
     const dy = e.changedTouches[0].clientY - ty;
     tx = null;
     if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || Date.now() - tt > 800) return;
-    // 일정 → 할 일 → 메일·문자·통화 → 팀 일정 → (다시) 일정
-    const order = ['cal', 'todo', 'mail', 'team'];
+    // 일정 → 할 일 → 팀 일정 → (다시) 일정
+    const order = ['cal', 'todo', 'team'];
     const i = (order.indexOf(S.tab) + (dx < 0 ? 1 : -1) + order.length) % order.length;
     goTab(order[i], dx < 0 ? 'left' : 'right');
   }, { passive: true });
