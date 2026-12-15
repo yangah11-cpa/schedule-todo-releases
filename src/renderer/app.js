@@ -3524,6 +3524,7 @@ function ctAutoBar() {
   const last = c.lastFile ? `최근: ${h(c.lastFile)}` : '최근 반영 없음';
   return `<div class="ct-auto">
     <label class="ct-sw"><input type="checkbox" id="ctAutoOn" ${c.on ? 'checked' : ''}> 자동 반영</label>
+    <label class="ct-sw"><input type="checkbox" id="ctSweep" ${c.sweepDownloads !== false ? 'checked' : ''}> 다운로드에서 자동 이동</label>
     <span class="ct-amut">매주 ${WD[c.weekday ?? 2]} ${String(c.hour ?? 12).padStart(2, '0')}:00 · ${h(c.folder || '(폴더 미지정)')} · ${last}</span>
     <button type="button" class="btn sm" data-ctnow>지금 반영</button>
     <button type="button" class="btn sm" data-ctfolder>폴더 변경</button>
@@ -3690,6 +3691,14 @@ const ctLastDue = (weekday, hour) => {
 async function autoImportContacts({ force } = {}) {
   const c = ctAutoCfg();
   if (!c.folder) return { ok: false, msg: '폴더가 지정되지 않았습니다.' };
+  // 다운로드 폴더에서 명함 파일을 명함 폴더로 이동(원본 삭제)
+  let swept = 0;
+  if (c.sweepDownloads !== false) {
+    try {
+      const sr = await window.api.contacts.sweep(c.downloadsFolder || '', c.folder);
+      if (sr?.ok && sr.data?.moved) swept = sr.data.moved.length;
+    } catch {}
+  }
   let r;
   try {
     r = await window.api.contacts.newest(c.folder);
@@ -3698,19 +3707,19 @@ async function autoImportContacts({ force } = {}) {
   }
   if (!r || !r.ok) return { ok: false, msg: r?.error || '폴더를 읽지 못했습니다.' };
   const d = r.data;
-  if (!d) return { ok: false, msg: '폴더에 엑셀 파일이 없습니다.' };
-  if (d.noFolder) return { ok: false, msg: '폴더를 찾을 수 없습니다: ' + c.folder };
-  if (d.error) return { ok: false, msg: '엑셀 읽기 실패: ' + d.error };
-  if (!force && d.fileName === c.lastFile && d.mtime === c.lastMtime) return { ok: true, skipped: true, fileName: d.fileName };
+  if (!d) return { ok: false, msg: '폴더에 엑셀 파일이 없습니다.', swept };
+  if (d.noFolder) return { ok: false, msg: '폴더를 찾을 수 없습니다: ' + c.folder, swept };
+  if (d.error) return { ok: false, msg: '엑셀 읽기 실패: ' + d.error, swept };
+  if (!force && d.fileName === c.lastFile && d.mtime === c.lastMtime) return { ok: true, skipped: true, fileName: d.fileName, swept };
   const sheet = (d.sheets || []).find((s) => s.rows && s.rows.length) || d.sheets?.[0];
   const parsed = ctParseSheet(sheet?.rows || []);
-  if (!parsed.length) return { ok: false, msg: '명함 형식을 인식하지 못했습니다: ' + d.fileName };
+  if (!parsed.length) return { ok: false, msg: '명함 형식을 인식하지 못했습니다: ' + d.fileName, swept };
   const m = mergeContacts(parsed);
   c.lastFile = d.fileName;
   c.lastMtime = d.mtime;
   save();
   if (!$('#contactsView').hidden) renderContactsTab();
-  return { ok: true, fileName: d.fileName, ...m };
+  return { ok: true, fileName: d.fileName, swept, ...m };
 }
 
 // 스케줄 확인: 매주 지정 요일·시각이 지났고 아직 반영 안 했으면 자동 실행
@@ -3756,6 +3765,10 @@ function bindContactsTab() {
       ctAutoCfg().on = e.target.checked;
       save();
       toast(e.target.checked ? '명함 자동 반영을 켰습니다.' : '명함 자동 반영을 껐습니다.');
+    } else if (e.target.id === 'ctSweep') {
+      ctAutoCfg().sweepDownloads = e.target.checked;
+      save();
+      toast(e.target.checked ? '다운로드 폴더에서 명함 파일을 자동 이동합니다.' : '다운로드 자동 이동을 껐습니다.');
     }
   });
   v.addEventListener('click', async (e) => {
@@ -3763,10 +3776,11 @@ function bindContactsTab() {
     if (e.target.closest('[data-ctnow]')) {
       toast('폴더에서 최신 명함 파일을 확인 중…');
       const res = await autoImportContacts({ force: true });
-      if (!res.ok) return toast(res.msg || '반영하지 못했습니다.');
-      if (res.skipped) return toast('새 파일이 없습니다. (이미 최신)');
+      const mv = res.swept ? `다운로드에서 ${res.swept}개 이동 · ` : '';
+      if (!res.ok) return toast(mv + (res.msg || '반영하지 못했습니다.'));
+      if (res.skipped) return toast(mv + '새 파일이 없습니다. (이미 최신)');
       renderContactsTab();
-      return toast(`반영 완료: ${res.add}명 추가, ${res.upd}명 갱신 (${h(res.fileName)})`);
+      return toast(`${mv}반영 완료: ${res.add}명 추가, ${res.upd}명 갱신 (${h(res.fileName)})`);
     }
     if (e.target.closest('[data-ctfolder]')) {
       const r = await window.api.contacts.pickFolder();

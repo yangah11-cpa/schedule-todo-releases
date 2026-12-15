@@ -280,6 +280,39 @@ app.whenReady().then(() => {
       return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
     })
   );
+  // 다운로드 폴더에서 리멤버 명함 파일(개인명함첩_* / 리멤버_명함_*)을 명함 폴더로 이동(원본 삭제)
+  ipcMain.handle(
+    'contacts:sweep',
+    wrap((fromDir, toDir) => {
+      const from = fromDir || path.join(require('os').homedir(), 'Downloads');
+      if (!toDir || !fs.existsSync(from) || !fs.existsSync(toDir)) return { moved: [], from };
+      const re = /(개인명함첩|리멤버).*\.(xlsx|xlsm|xls|csv)$/i;
+      const moved = [];
+      for (const f of fs.readdirSync(from)) {
+        if (f.startsWith('~$') || !re.test(f)) continue;
+        const src = path.join(from, f);
+        try {
+          if (!fs.statSync(src).isFile()) continue;
+        } catch {
+          continue;
+        }
+        const dest = path.join(toDir, f);
+        try {
+          if (fs.existsSync(dest)) fs.rmSync(dest, { force: true });
+          try {
+            fs.renameSync(src, dest);
+          } catch (e) {
+            if (e.code === 'EXDEV') {
+              fs.copyFileSync(src, dest);
+              fs.rmSync(src, { force: true });
+            } else throw e;
+          }
+          moved.push(f);
+        } catch {}
+      }
+      return { moved, from };
+    })
+  );
   ipcMain.handle('g:setClient', wrap((id, secret) => google.setClient(id, secret)));
   ipcMain.handle(
     'g:connect',
