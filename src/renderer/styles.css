@@ -713,3 +713,32 @@ tr.tv-me td { background: #EFF5F7; }
 .memo-tools button { padding: 4px 6px; font-size: 12.5px; white-space: nowrap; flex-shrink: 0; }
 .memo-tools .sep { margin: 0 3px; flex-shrink: 0; }
 .memo-tools .memo-move { max-width: 130px; flex-shrink: 1; min-width: 80px; }
+
+/* ───────────── 연락처 탭 ───────────── */
+#contactsView { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+.ct-bar { display: flex; align-items: center; gap: 10px; padding: 12px 20px; border-bottom: 1px solid var(--line); }
+.ct-search { flex: 1; display: flex; align-items: center; gap: 6px; height: 36px; padding: 0 10px; border: 1px solid var(--line2); border-radius: 6px; background: #fff; color: var(--muted); }
+.ct-q { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 14px; color: var(--ink); height: 34px; }
+.ct-cnt { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.ct-tablewrap { flex: 1; min-height: 0; overflow: auto; }
+.ct-t { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+.ct-t thead th { position: sticky; top: 0; z-index: 1; background: var(--panel); text-align: left; font-weight: 500; color: var(--muted); padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.ct-t col.c-nm { width: 76px; }
+.ct-t col.c-title { width: 94px; }
+.ct-t col.c-ph { width: 132px; }
+.ct-t col.c-dept { width: 17%; }
+.ct-t col.c-em { width: 26%; }
+.ct-cell { padding: 7px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); user-select: text; -webkit-user-select: text; }
+.ct-t tbody tr { cursor: default; }
+.ct-t tbody tr:hover { background: #F4F8F9; }
+.ct-t tbody tr.on { background: var(--accent-bg); }
+.ct-nm { font-weight: 500; }
+.ct-mut { color: var(--muted); }
+.ct-em { color: var(--accent-d); }
+.ct-t mark, .ct-dt mark { background: var(--accent-bg); color: var(--accent-d); border-radius: 2px; padding: 0 1px; }
+.ct-empty { padding: 20px; text-align: center; color: var(--muted); }
+.ct-detail { border-top: 1px solid var(--line); padding: 12px 20px 14px; background: var(--panel); user-select: text; -webkit-user-select: text; max-height: 42%; overflow: auto; }
+.ct-dhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.ct-dt { font-size: 13px; }
+.ct-dt td { padding: 4px 10px 4px 0; vertical-align: top; user-select: text; -webkit-user-select: text; }
+.ct-dl { color: var(--muted); width: 92px; white-space: nowrap; }

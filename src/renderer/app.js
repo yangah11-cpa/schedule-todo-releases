@@ -3451,6 +3451,215 @@ function bindAuditTab() {
   });
 }
 
+/* ───────────── 연락처 탭 (명함첩 엑셀을 올리면 병합 업데이트 · 검색 · 상세) ─────────────
+   이 PC에만 저장. 목록은 한 줄로(길면 …), 셀 텍스트는 범위 지정 복사 가능. */
+const CT = { q: '', sel: null };
+const contacts = () => (S.data.contacts ||= []);
+const ctNorm = (s) => (s == null ? '' : String(s)).trim().toLowerCase().replace(/\s+/g, '');
+const ctKey = (c) => ctNorm(c.name) + '|' + ctNorm(c.co);
+const CT_FIELDS = ['co', 'name', 'dept', 'title', 'email', 'mobile', 'addr', 'tel', 'fax', 'memo'];
+
+function renderContactsTab() {
+  const v = $('#contactsView');
+  v.innerHTML = `
+    <div class="ct-bar">
+      <div class="ct-search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/></svg>
+        <input id="ctQ" class="ct-q" type="search" placeholder="이름·회사·부서·직함·메일·전화 검색" autocomplete="off">
+      </div>
+      <span class="ct-cnt" id="ctCnt"></span>
+      <button type="button" class="btn" data-ctimport>📥 엑셀 불러오기</button>
+    </div>
+    <div class="ct-tablewrap">
+      <table class="ct-t">
+        <colgroup><col class="c-co"><col class="c-nm"><col class="c-dept"><col class="c-title"><col class="c-em"><col class="c-ph"></colgroup>
+        <thead><tr><th>회사</th><th>이름</th><th>부서</th><th>직함</th><th>메일주소</th><th>핸드폰</th></tr></thead>
+        <tbody id="ctRows"></tbody>
+      </table>
+    </div>
+    <div class="ct-detail" id="ctDetail" hidden></div>`;
+  $('#ctQ').value = CT.q;
+  ctRenderRows();
+  if (CT.sel && contacts().some((c) => c.id === CT.sel)) {
+    const keep = CT.sel;
+    CT.sel = null;
+    ctShowDetail(keep);
+  } else {
+    CT.sel = null;
+  }
+}
+
+function ctRenderRows() {
+  const tb = $('#ctRows');
+  if (!tb) return;
+  const list = contacts();
+  const q = CT.q.trim().toLowerCase();
+  const hit = (q
+    ? list.filter((c) => ['co', 'name', 'dept', 'title', 'email', 'mobile', 'tel', 'addr'].some((k) => (c[k] || '').toLowerCase().includes(q)))
+    : list.slice()
+  ).sort((a, b) => (a.co || '').localeCompare(b.co || '', 'ko') || (a.name || '').localeCompare(b.name || '', 'ko'));
+  const mk = (s) => {
+    s = s || '';
+    if (!q) return h(s);
+    const i = s.toLowerCase().indexOf(q);
+    if (i < 0) return h(s);
+    return h(s.slice(0, i)) + '<mark>' + h(s.slice(i, i + q.length)) + '</mark>' + h(s.slice(i + q.length));
+  };
+  tb.innerHTML =
+    hit
+      .map(
+        (c) => `<tr data-cid="${h(c.id)}"${c.id === CT.sel ? ' class="on"' : ''}>
+      <td class="ct-cell" title="${h(c.co)}">${mk(c.co)}</td>
+      <td class="ct-cell ct-nm" title="${h(c.name)}">${mk(c.name)}</td>
+      <td class="ct-cell ct-mut" title="${h(c.dept)}">${mk(c.dept)}</td>
+      <td class="ct-cell ct-mut" title="${h(c.title)}">${mk(c.title)}</td>
+      <td class="ct-cell ct-em" title="${h(c.email)}">${mk(c.email)}</td>
+      <td class="ct-cell" title="${h(c.mobile)}">${mk(c.mobile)}</td>
+    </tr>`
+      )
+      .join('') ||
+    `<tr><td colspan="6" class="ct-empty">${list.length ? '검색 결과가 없습니다.' : '연락처가 없습니다. "📥 엑셀 불러오기"로 명함첩 엑셀을 올리세요.'}</td></tr>`;
+  const cnt = $('#ctCnt');
+  if (cnt) cnt.textContent = q ? `${hit.length} / ${list.length}명` : `${list.length}명`;
+}
+
+function ctShowDetail(id) {
+  const d = $('#ctDetail');
+  if (!d) return;
+  if (CT.sel === id) {
+    CT.sel = null;
+    d.hidden = true;
+    ctRenderRows();
+    return;
+  }
+  const c = contacts().find((x) => x.id === id);
+  if (!c) {
+    CT.sel = null;
+    d.hidden = true;
+    return;
+  }
+  CT.sel = id;
+  const rowL = (lb, val, cls) => (val ? `<tr><td class="ct-dl">${lb}</td><td class="${cls || ''}">${h(val)}</td></tr>` : '');
+  d.innerHTML = `<div class="ct-dhead"><b>${h(c.name)}${c.co ? ' · ' + h(c.co) : ''}</b><button type="button" class="btn ghost icon" data-ctclose aria-label="닫기">✕</button></div>
+    <table class="ct-dt">${rowL('부서', c.dept)}${rowL('직함', c.title)}${rowL('메일주소', c.email, 'ct-em')}${rowL('핸드폰', c.mobile)}${rowL('근무지 주소', c.addr)}${rowL('근무처 전화', c.tel)}${rowL('팩스', c.fax)}${rowL('메모', c.memo)}</table>`;
+  d.hidden = false;
+  ctRenderRows();
+}
+
+function ctHeaderMap(row) {
+  if (!row) return null;
+  const m = {};
+  row.forEach((cell, idx) => {
+    const t = (cell == null ? '' : String(cell)).replace(/\s+/g, '');
+    if (!t) return;
+    if (m.email == null && t.includes('메일')) m.email = idx;
+    else if (m.addr == null && t.includes('주소')) m.addr = idx;
+    else if (m.co == null && t.includes('회사')) m.co = idx;
+    else if (m.name == null && (t.includes('이름') || t.includes('성명'))) m.name = idx;
+    else if (m.dept == null && (t.includes('부서') || t.includes('팀'))) m.dept = idx;
+    else if (m.title == null && (t.includes('직함') || t.includes('직위') || t.includes('직책'))) m.title = idx;
+    else if (m.mobile == null && (t.includes('휴대') || t.includes('핸드폰') || t.includes('모바일'))) m.mobile = idx;
+    else if (m.fax == null && t.includes('팩스')) m.fax = idx;
+    else if (m.tel == null && t.includes('전화')) m.tel = idx;
+    else if (m.memo == null && t.includes('메모')) m.memo = idx;
+  });
+  return m;
+}
+
+function ctParseSheet(rows) {
+  if (!rows || !rows.length) return [];
+  let hi = -1;
+  let map = null;
+  for (let i = 0; i < Math.min(rows.length, 20); i++) {
+    const m = ctHeaderMap(rows[i]);
+    if (m && m.name != null && (m.co != null || m.email != null || m.mobile != null)) {
+      hi = i;
+      map = m;
+      break;
+    }
+  }
+  if (hi < 0) return [];
+  const get = (row, idx) => (idx == null || row[idx] == null ? '' : String(row[idx]).trim());
+  const out = [];
+  for (let i = hi + 1; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const name = get(row, map.name);
+    if (!name) continue;
+    out.push({
+      co: get(row, map.co),
+      name,
+      dept: get(row, map.dept),
+      title: get(row, map.title),
+      email: get(row, map.email),
+      mobile: get(row, map.mobile),
+      addr: get(row, map.addr),
+      tel: get(row, map.tel),
+      fax: get(row, map.fax),
+      memo: get(row, map.memo),
+    });
+  }
+  return out;
+}
+
+async function importContacts() {
+  let r;
+  try {
+    r = await window.api.contacts.import();
+  } catch (e) {
+    return toast('엑셀을 불러오지 못했습니다: ' + (e.message || e));
+  }
+  if (!r) return; // 취소
+  if (r.error) return toast('엑셀을 읽지 못했습니다: ' + r.error);
+  const sheet = (r.sheets || []).find((s) => s.rows && s.rows.length) || r.sheets?.[0];
+  const parsed = ctParseSheet(sheet?.rows || []);
+  if (!parsed.length) return toast('연락처를 찾지 못했습니다. (회사·이름·메일 등 머리글이 있는지 확인하세요)');
+  const list = contacts();
+  const byKey = new Map(list.map((c) => [ctKey(c), c]));
+  let add = 0;
+  let upd = 0;
+  for (const p of parsed) {
+    const ex = byKey.get(ctKey(p));
+    if (ex) {
+      for (const f of CT_FIELDS) if (p[f]) ex[f] = p[f];
+      upd++;
+    } else {
+      const c = { id: uid(), ...p };
+      list.push(c);
+      byKey.set(ctKey(c), c);
+      add++;
+    }
+  }
+  list.sort((a, b) => (a.co || '').localeCompare(b.co || '', 'ko') || (a.name || '').localeCompare(b.name || '', 'ko'));
+  save();
+  renderContactsTab();
+  toast(`엑셀 반영: ${add}명 추가, ${upd}명 갱신 (총 ${list.length}명)`);
+}
+
+function bindContactsTab() {
+  const v = $('#contactsView');
+  v.addEventListener('input', (e) => {
+    if (e.target.id === 'ctQ') {
+      CT.q = e.target.value;
+      ctRenderRows();
+    }
+  });
+  v.addEventListener('click', (e) => {
+    if (e.target.closest('[data-ctimport]')) return importContacts();
+    if (e.target.closest('[data-ctclose]')) {
+      CT.sel = null;
+      $('#ctDetail').hidden = true;
+      return ctRenderRows();
+    }
+    const tr = e.target.closest('[data-cid]');
+    if (tr) {
+      // 셀 텍스트를 범위 지정하는 중이면 상세를 열지 않음(복사 방해 방지)
+      if ((window.getSelection?.().toString() || '').trim()) return;
+      ctShowDetail(tr.dataset.cid);
+    }
+  });
+}
+
 /* ───────────── 메모 탭 (원노트처럼: 회사 | 노트 목록 | 노트) ─────────────
    회사별 노트를 만들고 쓰고 고치고 지운다. 이 PC에만 저장 (구글·휴대폰으로 보내지 않음) */
 const MEMO_COLORS = ['#31869B', '#4A6FA5', '#7B5EA7', '#B5584A', '#C27C2C', '#5E7A45', '#9A6478', '#3E8E7E'];
@@ -4902,6 +5111,7 @@ async function init() {
   bindTeamTab();
   bindAuditTab();
   bindMemoTab();
+  bindContactsTab();
   window.api.memo.imgBase().then((r) => {
     if (r.ok) memoImgBase = r.data;
     if (!$('#memoView').hidden) renderMemoTab();
@@ -6010,10 +6220,12 @@ function setAppTab(t) {
   $('#mailView').hidden = t !== 'mail';
   $('#teamView').hidden = t !== 'team';
   $('#auditView').hidden = t !== 'audit';
+  $('#contactsView').hidden = t !== 'contacts';
   if (t !== 'memo' && !$('#memoView').hidden) memoFlush(); // 숨기기 전에 저장 (숨긴 뒤에는 크기·위치를 읽을 수 없음)
   $('#memoView').hidden = t !== 'memo';
   if (t === 'team') renderTeamTab();
   else if (t === 'audit') renderAuditTab();
+  else if (t === 'contacts') renderContactsTab();
   else if (t === 'memo') renderMemoTab();
   else if (t === 'mail') {
     renderMailView();
