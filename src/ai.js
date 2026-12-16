@@ -7,7 +7,17 @@ const os = require('os');
 const MODEL = 'claude-haiku-5-5';
 const API = () => process.env.ST_AI_BASE || 'https://api.anthropic.com';
 let userData = '';
-const init = (d) => (userData = d);
+function init(d) {
+  userData = d;
+  // 1.0.104까지 앱에 암호화 저장하던 키 파일 정리 (이제 keys.env에서 읽음)
+  for (const f of ['ai-key.bin', 'ai-admin-key.bin']) {
+    try {
+      fs.rmSync(path.join(d, f), { force: true });
+    } catch {
+      /* 무시 */
+    }
+  }
+}
 const cacheFile = () => path.join(userData, 'ai-cache.json');
 const usageFile = () => path.join(userData, 'ai-usage.json');
 
