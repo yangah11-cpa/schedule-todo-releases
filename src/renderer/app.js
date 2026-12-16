@@ -6217,7 +6217,8 @@ function ctIndex() {
   const byEmail = new Map();
   const byPhone = new Map();
   for (const c of contacts()) {
-    if (c.email) byEmail.set(c.email.trim().toLowerCase(), c);
+    // 메일 칸에 주소가 여러 개(, ; 공백)일 수 있음
+    for (const e of String(c.email || '').toLowerCase().match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []) if (!byEmail.has(e)) byEmail.set(e, c);
     for (const p of [c.mobile, c.tel]) {
       const k = phoneKey(p);
       if (k.length >= 7 && !byPhone.has(k)) byPhone.set(k, c);
@@ -6228,8 +6229,9 @@ function ctIndex() {
 }
 function ctMatchMail(m) {
   const idx = ctIndex();
-  if (m.source === 'mail') {
-    const e = (m.fromAddr || '').trim().toLowerCase();
+  // Outlook 메일은 source가 비어 있음 → 문자·통화가 아니면 메일 주소로 찾음
+  if (m.source !== 'sms' && m.source !== 'call') {
+    const e = ((m.fromAddr || '').match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [''])[0].toLowerCase();
     return (e && idx.byEmail.get(e)) || null;
   }
   const k = phoneKey(m.fromAddr);
