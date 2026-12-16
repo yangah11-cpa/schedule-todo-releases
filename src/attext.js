@@ -1,4 +1,4 @@
-// 첨부 파일에서 글자만 뽑는다 (PDF · Word · 한글 HWP/HWPX · 텍스트). 모두 PC 안에서 처리.
+// 첨부 파일에서 글자만 뽑는다 (PDF · Word · 한글 HWP/HWPX · 텍스트 · 엑셀 xlsx/xlsm/csv). 모두 PC 안에서 처리.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
@@ -246,6 +246,36 @@ async function pdf(buf) {
   return out.join('\n');
 }
 
+/* ───────── 엑셀 (xlsx·xlsm·csv) ───────── */
+const SHEET_ROWS = 200; // 시트당 읽는 행 수
+const cellText = (v) => {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'number') return v.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE';
+  return String(v).replace(/\s+/g, ' ').trim();
+};
+/** 시트별로 "[시트] 이름" + 행마다 칸을 탭으로 이어 붙임 (숨긴 시트·빈 행 제외, 시트당 200행) */
+function sheetText(file) {
+  const { readSheetFile } = require('./sheetfile');
+  const out = [];
+  for (const sh of readSheetFile(file)) {
+    if (sh.hidden) continue;
+    const lines = [];
+    for (const row of sh.rows || []) {
+      if (!row) continue;
+      const cells = Array.from(row, cellText);
+      while (cells.length && !cells[cells.length - 1]) cells.pop();
+      if (!cells.some(Boolean)) continue;
+      lines.push(cells.join('\t'));
+      if (lines.length >= SHEET_ROWS) break;
+    }
+    if (!lines.length) continue;
+    out.push(`[시트] ${sh.name}`, ...lines, '');
+    if (out.join('\n').length > MAX) break;
+  }
+  return out.join('\n');
+}
+
 const tidy = (t) =>
   String(t || '')
     .replace(/\r/g, '')
@@ -263,8 +293,9 @@ async function extractText(file) {
   if (ext === '.hwpx') return tidy(hwpx(buf));
   if (ext === '.hwp') return tidy(hwp(buf));
   if (ext === '.txt') return tidy(buf.toString('utf8'));
+  if (ext === '.xlsx' || ext === '.xlsm' || ext === '.csv') return tidy(sheetText(file));
   return '';
 }
-const SUPPORTED = /\.(pdf|docx|hwpx|hwp|txt)$/i;
+const SUPPORTED = /\.(pdf|docx|hwpx|hwp|txt|xlsx|xlsm|csv)$/i;
 
 module.exports = { extractText, SUPPORTED, pdfjsDir };

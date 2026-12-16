@@ -58,7 +58,7 @@ try {
         foreach ($a in $m.Attachments) {
           try {
             $fn = [string]$a.FileName
-            if ($fn -match '\\.(pdf|docx|hwpx|hwp|txt)$' -and $a.Size -lt 15MB -and $k -lt 5) {
+            if ($fn -match '\\.(pdf|docx|hwpx|hwp|txt|xlsx|xlsm|csv)$' -and $a.Size -lt 15MB -and $k -lt 5) {
               $k++
               $d = Join-Path $attDir ('{0}_{1}' -f $list.Count, $k)
               New-Item -ItemType Directory -Force -Path $d | Out-Null
