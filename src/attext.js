@@ -190,9 +190,22 @@ function paraText(b) {
 
 /* ───────── PDF (pdf.js) ───────── */
 let pdfjs = null;
+/** pdf.js 위치: 이 파일 옆 vendor\pdfjs → 없으면(즉시 적용 패치로 실행 중) 설치본의 src\vendor\pdfjs */
+function pdfjsDir() {
+  const dirs = [path.join(__dirname, 'vendor', 'pdfjs')];
+  try {
+    const { app } = require('electron');
+    if (app?.getAppPath) dirs.push(path.join(app.getAppPath(), 'src', 'vendor', 'pdfjs'));
+  } catch {
+    /* Electron 밖(시험) */
+  }
+  const hit = dirs.find((d) => fs.existsSync(path.join(d, 'pdf.min.mjs')));
+  if (!hit) throw new Error(`pdf.js를 찾지 못함: ${dirs.join(' | ')}`);
+  return hit;
+}
 async function pdf(buf) {
   if (!pdfjs) {
-    const dir = path.join(__dirname, 'vendor', 'pdfjs');
+    const dir = pdfjsDir();
     pdfjs = await import(pathToFileURL(path.join(dir, 'pdf.min.mjs')).href);
     pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(path.join(dir, 'pdf.worker.min.mjs')).href;
     pdfjs.__cmaps = pathToFileURL(path.join(dir, 'cmaps')).href + '/';
@@ -254,4 +267,4 @@ async function extractText(file) {
 }
 const SUPPORTED = /\.(pdf|docx|hwpx|hwp|txt)$/i;
 
-module.exports = { extractText, SUPPORTED };
+module.exports = { extractText, SUPPORTED, pdfjsDir };

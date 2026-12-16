@@ -131,6 +131,14 @@ try {
  */
 // 첨부 파일 글자는 프로그램이 켜져 있는 동안만 기억 (파일로 저장하지 않음)
 const attCache = new Map();
+function attErr(ext, e) {
+  try {
+    const { app } = require('electron');
+    fs.appendFileSync(path.join(app.getPath('userData'), 'attext-error.log'), `${new Date().toISOString()} ${ext} ${String(e && e.message ? e.message : e).slice(0, 300)}\n`);
+  } catch {
+    /* 무시 */
+  }
+}
 
 async function readInbox(opt = {}) {
   const r = await readRaw(opt);
@@ -153,8 +161,9 @@ async function readInbox(opt = {}) {
         try {
           const t = await extractText(f.path);
           if (t) texts.push({ name: f.name, text: t });
-        } catch {
-          /* 읽을 수 없는 파일(암호·손상·스캔본)은 건너뜀 */
+        } catch (e) {
+          /* 읽을 수 없는 파일(암호·손상·스캔본)은 건너뜀 — 원인만 기록(파일 내용·이름은 남기지 않음) */
+          attErr(path.extname(f.path), e);
         }
       }
       attCache.set(m.id, texts);

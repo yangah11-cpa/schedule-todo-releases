@@ -1,66 +1,57 @@
-// AI 요약 (Claude API) — 사용자가 켰을 때만. 키는 Windows 암호화(safeStorage)로 PC에만 저장.
+// AI 요약 (Claude API) — 사용자가 켰을 때만. 키는 프로그램에 저장하지 않고 keys.env(이름=값)에서 그때그때 읽음.
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 
 const MODEL = 'claude-haiku-5-5';
 const API = () => process.env.ST_AI_BASE || 'https://api.anthropic.com';
 let userData = '';
 const init = (d) => (userData = d);
-const keyFile = () => path.join(userData, 'ai-key.bin');
-const adminKeyFile = () => path.join(userData, 'ai-admin-key.bin');
 const cacheFile = () => path.join(userData, 'ai-cache.json');
 const usageFile = () => path.join(userData, 'ai-usage.json');
 
-function safe() {
+/* ───── API 키: keys.env에서 읽기 (프로그램은 키를 저장하지 않음) ───── */
+// 기본 위치: %USERPROFILE%\OneDrive\문서\keys\keys.env  (시험용으로 ST_KEYS_ENV로 바꿀 수 있음)
+const KEY_NAMES = ['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY'];
+const ADMIN_NAMES = ['ANTHROPIC_ADMIN_KEY', 'CLAUDE_ADMIN_KEY'];
+function keysEnvPath() {
+  if (process.env.ST_KEYS_ENV) return process.env.ST_KEYS_ENV;
+  const od = [process.env.OneDrive, path.join(os.homedir(), 'OneDrive')].filter(Boolean);
+  const cands = od.flatMap((d) => ['문서', 'Documents'].map((x) => path.join(d, x, 'keys', 'keys.env')));
+  return cands.find((f) => fs.existsSync(f)) || cands[0];
+}
+
+/** "이름=값" 줄들 → { 이름: 값 } (# 주석·빈 줄·export 접두어·따옴표 허용) */
+function parseKeysEnv(txt) {
+  const out = {};
+  for (const raw of String(txt || '').replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[2].trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+    else v = v.replace(/\s+#.*$/, '');
+    out[m[1]] = v.trim();
+  }
+  return out;
+}
+/** keys.env에서 이름 목록 중 처음 찾은 값 → { name, value } (값은 저장하지 않음) */
+function pick(names, test) {
+  let env;
   try {
-    const { safeStorage } = require('electron');
-    return safeStorage?.isEncryptionAvailable() ? safeStorage : null;
+    env = parseKeysEnv(fs.readFileSync(keysEnvPath(), 'utf8'));
   } catch {
     return null;
   }
+  for (const n of names) if (env[n] && test(env[n])) return { name: n, value: env[n] };
+  return null;
 }
-function setKey(key) {
-  key = String(key || '').trim();
-  if (!key) {
-    fs.rmSync(keyFile(), { force: true });
-    return { ok: true, has: false };
-  }
-  if (!/^sk-ant-/.test(key)) return { ok: false, error: 'sk-ant- 로 시작하는 Claude API 키가 아닙니다.' };
-  const s = safe();
-  if (!s) return { ok: false, error: '이 PC에서 암호화 저장을 쓸 수 없습니다.' };
-  fs.writeFileSync(keyFile(), s.encryptString(key));
-  return { ok: true, has: true };
-}
-function getKey() {
-  if (process.env.ST_AI_KEY) return process.env.ST_AI_KEY;
-  try {
-    return safe()?.decryptString(fs.readFileSync(keyFile())) || null;
-  } catch {
-    return null;
-  }
-}
-// 관리자(Admin) 키 — 실제 사용량 조회(비교)용. sk-ant-admin...
-function setAdminKey(key) {
-  key = String(key || '').trim();
-  if (!key) {
-    fs.rmSync(adminKeyFile(), { force: true });
-    return { ok: true, has: false };
-  }
-  if (!/^sk-ant-admin/.test(key)) return { ok: false, error: 'sk-ant-admin 으로 시작하는 Admin 키가 아닙니다.' };
-  const s = safe();
-  if (!s) return { ok: false, error: '이 PC에서 암호화 저장을 쓸 수 없습니다.' };
-  fs.writeFileSync(adminKeyFile(), s.encryptString(key));
-  return { ok: true, has: true };
-}
-function getAdminKey() {
-  if (process.env.ST_AI_ADMIN_KEY) return process.env.ST_AI_ADMIN_KEY;
-  try {
-    return safe()?.decryptString(fs.readFileSync(adminKeyFile())) || null;
-  } catch {
-    return null;
-  }
-}
+const keyInfo = () => (process.env.ST_AI_KEY ? { name: 'ST_AI_KEY', value: process.env.ST_AI_KEY } : pick(KEY_NAMES, (v) => /^sk-ant-/.test(v) && !/^sk-ant-admin/.test(v)));
+const adminInfo = () => (process.env.ST_AI_ADMIN_KEY ? { name: 'ST_AI_ADMIN_KEY', value: process.env.ST_AI_ADMIN_KEY } : pick(ADMIN_NAMES, (v) => /^sk-ant-admin/.test(v)));
+const getKey = () => keyInfo()?.value || null;
+const getAdminKey = () => adminInfo()?.value || null;
 const readJson = (p, d) => {
   try {
     return JSON.parse(fs.readFileSync(p, 'utf8'));
@@ -92,6 +83,9 @@ function status() {
   return {
     has: !!getKey(),
     adminHas: !!getAdminKey(),
+    keyName: keyInfo()?.name || null,
+    keysPath: keysEnvPath(),
+    keysFound: fs.existsSync(keysEnvPath()),
     model: MODEL,
     month: m,
     cost: costOf(m.in, m.out),
@@ -181,7 +175,7 @@ async function summarize(o) {
   if (c[o.id]?.h === hash) return { ok: true, cached: true, sum: c[o.id].s };
   if (o.cachedOnly) return { ok: true, sum: null };
   const key = getKey();
-  if (!key) return { ok: false, code: 'noKey', error: 'API 키가 없습니다.' };
+  if (!key) return { ok: false, code: 'noKey', error: `API 키가 없습니다. keys.env에 ANTHROPIC_API_KEY=sk-ant-… 줄을 추가하세요. (${keysEnvPath()})` };
   const kind = { mail: '메일', sms: '문자', call: '통화 녹음 글' }[o.kind] || '메일';
   const from = o.mask ? (/[\d@]/.test(o.from || '') ? '상대' : String(o.from || '').replace(/<[^>]*>/g, '').trim()) : o.from || '';
   const subject = o.mask ? mask(o.subject) : o.subject;
@@ -235,7 +229,7 @@ const monthRange = (ym) => {
 // 실제 사용량 조회 → 앱 계산내역과 비교. month 예: "2026-12" (기본: 이번 달)
 async function reconcile(monthStr) {
   const admin = getAdminKey();
-  if (!admin) return { ok: false, error: 'Admin 키가 없습니다. 설정에서 sk-ant-admin 키를 저장하세요.' };
+  if (!admin) return { ok: false, error: `Admin 키가 없습니다. keys.env에 ANTHROPIC_ADMIN_KEY=sk-ant-admin… 줄을 추가하세요. (${keysEnvPath()})` };
   const ym = /^\d{4}-\d{2}$/.test(monthStr || '') ? monthStr : month();
   const { start, end } = monthRange(ym);
   let page = null;
@@ -281,4 +275,4 @@ async function reconcile(monthStr) {
   return { ok: true, ...rec };
 }
 
-module.exports = { init, setKey, setCredit, setAdminKey, status, summarize, reconcile, mask, MODEL };
+module.exports = { init, setCredit, status, summarize, reconcile, mask, parseKeysEnv, keysEnvPath, MODEL };
