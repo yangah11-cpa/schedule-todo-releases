@@ -1,4 +1,4 @@
-# 일정 & 할일 — 인수인계 메모 (2026-12-16 기준)
+# 일정 & 할일 — 인수인계 메모 (2026-12-16 기준, 1.0.108)
 
 > 새 대화(프로젝트)에서 이 프로그램을 이어서 수정할 때 참고하는 문서입니다.
 > **소스 원본은 GitHub 저장소**이고, 이 메모 + 저장소만 있으면 설치 파일 없이 이어갈 수 있습니다.
@@ -22,7 +22,7 @@
 - `RELEASE_NOTES.md` — 버전별 변경 기록.
 
 ## 3. 현재 버전
-- **PC 앱: 1.0.104** (`package.json`의 version)
+- **PC 앱: 1.0.108** (`package.json`의 version)
 - **PWA: 1.6.6** (`docs/config.js`의 VERSION, `docs/sw.js`의 CACHE=`st-pwa-v28`)
 
 ## 4. 배포 방법 (중요)
@@ -43,8 +43,8 @@
 
 ### Git 커밋 서명(끝에 붙임)
 ```
-Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01FHRHQWxv4VnqSwizY4Ymux
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01FHRHQZQbSRJTX9bZ4ogidx
 ```
 
 ## 5. 기능 (탭 구성)
@@ -56,7 +56,7 @@ PC 앱 상단 탭: **📅 일정 · 📝 메모 · 👥 팀 일정 · ⏱ 감사
 - **감사시간**: 투입시간/담당이사/계약목록을 붙여넣기(머리글 자동 인식)→프로젝트 코드별 집계. 투입시간은 코드별 누적 업데이트. 숫자 열 너비 통일(90px), 합계·비율 행.
 - **연락처**(명함첩): 리멤버 명함 엑셀 **불러오기(병합)** + 검색(다중 단어 AND, 강조) + 회사명 정렬(빈 회사 맨 아래) + 한 줄 목록(…) + 행 클릭 상세 + 셀 범위 복사. **Ctrl+F로 검색창 포커스.**
   - **자동화(상태줄 토글)**: ① 다운로드 폴더의 명함 파일(`개인명함첩_*`/`리멤버_명함_*`)을 명함 폴더로 **자동 이동(원본 삭제)**, ② 명함 폴더 지정(기본 `C:\Users\yanga\OneDrive\문서\명함`)의 최신 파일 **자동 반영(병합)**, ③ 반영 후 **최신 3개만 남기고 정리**. 스케줄: **매주 월요일 오후 1시**(앱 켜져 있으면 그때, 아니면 그 주 첫 실행 시).
-- **AI 요약 사용량**: 통화/메일 요약은 Anthropic(Claude API) 사용. 설정에 이번 달·누적 사용량, **충전액 입력 시 남은 잔액** 표시. (선택)Admin 키로 월 1회 실제 사용량 비교.
+- **AI 요약 사용량**: 통화/메일 요약은 Anthropic(Claude API) 사용. **API 키는 앱에 저장하지 않고 `%USERPROFILE%\OneDrive\문서\keys\keys.env`의 `ANTHROPIC_API_KEY`(Admin은 `ANTHROPIC_ADMIN_KEY`)를 그때그때 읽음(1.0.105~).** 메일 첨부(PDF·Word·HWP·엑셀) 글도 요약·일정 후보에 포함. 설정에 이번 달·누적 사용량, **충전액 입력 시 남은 잔액** 표시. (선택)Admin 키로 월 1회 실제 사용량 비교.
 
 ## 6. 지켜야 할 제약(개인정보·보안)
 - **내가 참여하지 않는 일정은 구글 캘린더에 등록하지 않음.**

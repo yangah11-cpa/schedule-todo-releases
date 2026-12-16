@@ -2264,18 +2264,17 @@ async function openSettings(startPage = null) {
         html: () => `
           <label class="checkline small"><input type="checkbox" id="s-aion" ${aiState().on ? 'checked' : ''}>메일·문자·통화를 AI(Claude)로 요약 · 켠 뒤로 받은 것만 자동</label>${aiState().on && aiState().since ? `<span class="note">${h(aiState().since.slice(5, 16).replace('-', '/').replace('T', ' '))} 이후 받은 것부터 요약 중</span>` : ''}
           <label class="checkline small"><input type="checkbox" id="s-aimask" ${aiState().mask !== false ? 'checked' : ''}>개인정보 가리고 보내기 (주민·카드·전화·계좌번호, 이메일, 보낸 사람 주소)</label>
-          <div class="fld"><label class="lbl" for="s-aikey">Claude API 키</label>
-            <div class="row gap8"><input class="inp" id="s-aikey" type="password" autocomplete="off" placeholder="sk-ant-… (붙여 넣기)" style="flex:1;height:34px"><button type="button" class="btn" data-aikey>저장</button><button type="button" class="btn" data-aidel>지우기</button></div></div>
+          <div class="kv"><span>API 키</span><span class="small" id="s-aikeyst" style="word-break:break-all">확인 중…</span><button type="button" class="btn" data-aikeyre>다시 읽기</button></div>
+          <span class="note">키는 프로그램에 저장하지 않습니다. keys.env 파일에 <b>ANTHROPIC_API_KEY=sk-ant-…</b> 한 줄을 넣어 두면 요약할 때마다 그 파일에서 읽습니다.</span>
           <div class="row gap8"><label class="small" for="s-aibudget">월 예산 ($)</label><input class="inp" id="s-aibudget" type="number" min="1" step="1" value="${aiState().budget}" style="width:90px;height:34px"><span class="small muted">충전한 크레딧에 맞추면 위쪽에 남은 비율이 보입니다. 다 쓰면 자동으로 멈춥니다.</span></div>
           <div class="row gap8"><label class="small" for="s-aicredit">충전액 ($)</label><input class="inp" id="s-aicredit" type="number" min="0" step="1" placeholder="예: 20" style="width:90px;height:34px"><button type="button" class="btn" data-aicredit>적용</button><span class="small muted">입력한 시점부터 쓴 금액을 빼서 남은 잔액을 보여줍니다. 다시 충전하면 새 금액으로 적용하세요.</span></div>
           <div class="kv"><span>상태</span><span class="small" id="s-aist">확인 중…</span></div>
           <details class="ai-adv"><summary class="small muted" style="cursor:pointer">실제 사용량과 비교 (선택 · Admin 키)</summary>
-            <div class="fld" style="margin-top:6px"><label class="lbl" for="s-aiadmin">Admin 키 (sk-ant-admin…)</label>
-              <div class="row gap8"><input class="inp" id="s-aiadmin" type="password" autocomplete="off" placeholder="sk-ant-admin… (붙여 넣기)" style="flex:1;height:34px"><button type="button" class="btn" data-aiadmin>저장</button><button type="button" class="btn" data-airecon>지금 비교</button></div></div>
+            <div class="row gap8" style="margin-top:6px"><span class="small">Admin 키: keys.env의 <b>ANTHROPIC_ADMIN_KEY=sk-ant-admin…</b></span><button type="button" class="btn" data-airecon>지금 비교</button></div>
             <div class="kv"><span>비교</span><span class="small" id="s-airecon">—</span></div>
-            <span class="note">월 1회 자동으로 콘솔의 실제 사용액을 가져와 프로그램 계산과 비교합니다. Admin 키는 콘솔(Settings → API keys → Admin keys)에서 발급하며, 이 PC에 암호화 저장됩니다. 실제 금액은 콘솔 집계 기준(앱 모델만 추려 비교, 조직 전체 금액도 함께 표시)입니다.</span></details>
+            <span class="note">월 1회 자동으로 콘솔의 실제 사용액을 가져와 프로그램 계산과 비교합니다. Admin 키는 콘솔(Settings → API keys → Admin keys)에서 발급해 keys.env에 넣습니다(프로그램에는 저장하지 않음). 실제 금액은 콘솔 집계 기준(앱 모델만 추려 비교, 조직 전체 금액도 함께 표시)입니다.</span></details>
           <span class="note">AI가 일정을 찾았는데 기본 규칙이 놓친 경우, 그 단어를 '내 일정 단어'에 배워서(0.5점) AI를 꺼도 비슷한 건을 찾습니다.</span>
-          <span class="note">켜면 요약할 내용이 Anthropic(Claude API)으로 전송됩니다. 키는 이 PC에 암호화해 저장합니다. 알림성 메일은 보내지 않습니다.</span>`,
+          <span class="note">켜면 요약할 내용이 Anthropic(Claude API)으로 전송됩니다. 키는 keys.env에서 읽기만 합니다. 알림성 메일은 보내지 않습니다.</span>`,
       },
       {
         id: 'app',
@@ -2316,7 +2315,9 @@ async function openSettings(startPage = null) {
       return;
     }
     const won = (d) => Math.round(d * 1450).toLocaleString('ko-KR');
-    let s = `${st.has ? '키 저장됨 ✓' : '키 없음'} · 이번 달 ${st.month.n}건 · 약 $${st.cost.toFixed(3)} (약 ${won(st.cost)}원)`;
+    const ks = $('#s-aikeyst', body);
+    if (ks) ks.textContent = st.has ? `keys.env의 ${st.keyName} 사용 ✓ (${st.keysPath})` : st.keysFound ? `keys.env에 ANTHROPIC_API_KEY가 없습니다 (${st.keysPath})` : `keys.env 파일이 없습니다 (${st.keysPath})`;
+    let s = `${st.has ? '키 있음 ✓' : '키 없음'} · 이번 달 ${st.month.n}건 · 약 $${st.cost.toFixed(3)} (약 ${won(st.cost)}원)`;
     s += ` · 누적 ${st.all.n}건 $${st.allCost.toFixed(3)}`;
     if (st.credit) {
       const left = st.credit.left;
@@ -2354,7 +2355,7 @@ async function openSettings(startPage = null) {
       return;
     }
     if (!st.adminHas) {
-      re.textContent = 'Admin 키를 저장하면 월 1회 자동으로 비교합니다.';
+      re.textContent = 'keys.env에 ANTHROPIC_ADMIN_KEY를 넣으면 월 1회 자동으로 비교합니다.';
       return;
     }
     if (!months.length) {
@@ -2495,16 +2496,9 @@ async function openSettings(startPage = null) {
     const ext = e.target.closest('[data-ext]');
     if (ext) return window.api.openExternal(ext.dataset.ext);
     if (e.target.closest('[data-page]')) return; // 페이지 이동은 아래(el)에서
-    if (e.target.closest('[data-aikey]') || e.target.closest('[data-aidel]')) {
-      setTimeout(() => renderAiMeter(), 300);
-      const del = !!e.target.closest('[data-aidel]');
-      const r = await window.api.ai.setKey(del ? '' : $('#s-aikey', body).value);
-      const res = r.ok ? r.data : { ok: false, error: r.error };
-      if (!res.ok) return toast(res.error);
-      $('#s-aikey', body).value = '';
+    if (e.target.closest('[data-aikeyre]')) {
       S.aiErr = null;
-      toast(del ? 'API 키를 지웠습니다.' : 'API 키를 저장했습니다.');
-      if (del && aiState().on) aiToggle(false);
+      setTimeout(() => renderAiMeter(), 300);
       return aiStatusUI();
     }
     if (e.target.closest('[data-aicredit]')) {
@@ -2513,15 +2507,6 @@ async function openSettings(startPage = null) {
       const res = r.ok ? r.data : { ok: false, error: r.error };
       if (!res.ok) return toast(res.error || '충전액을 적용하지 못했습니다.');
       toast(+v > 0 ? `충전액 $${+v} 적용 — 지금부터 쓴 금액을 빼서 잔액을 보여줍니다.` : '충전액을 지웠습니다.');
-      return aiStatusUI();
-    }
-    if (e.target.closest('[data-aiadmin]')) {
-      const v = $('#s-aiadmin', body).value;
-      const r = await window.api.ai.setAdminKey(v);
-      const res = r.ok ? r.data : { ok: false, error: r.error };
-      if (!res.ok) return toast(res.error);
-      $('#s-aiadmin', body).value = '';
-      toast(v.trim() ? 'Admin 키를 저장했습니다.' : 'Admin 키를 지웠습니다.');
       return aiStatusUI();
     }
     if (e.target.closest('[data-airecon]')) {
@@ -6143,7 +6128,7 @@ async function aiToggle(on) {
   if (on) {
     const st = await window.api.ai.status();
     if (!st.ok || !st.data.has) {
-      toast('설정 → AI 요약에서 Claude API 키를 먼저 넣어 주세요.');
+      toast('keys.env에 ANTHROPIC_API_KEY=sk-ant-… 줄을 먼저 넣어 주세요. (설정 → AI 요약에서 위치 확인)');
       aiState().on = false;
       save();
       renderMailView();
@@ -6232,7 +6217,8 @@ function ctIndex() {
   const byEmail = new Map();
   const byPhone = new Map();
   for (const c of contacts()) {
-    if (c.email) byEmail.set(c.email.trim().toLowerCase(), c);
+    // 메일 칸에 주소가 여러 개(, ; 공백)일 수 있음
+    for (const e of String(c.email || '').toLowerCase().match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []) if (!byEmail.has(e)) byEmail.set(e, c);
     for (const p of [c.mobile, c.tel]) {
       const k = phoneKey(p);
       if (k.length >= 7 && !byPhone.has(k)) byPhone.set(k, c);
@@ -6243,8 +6229,9 @@ function ctIndex() {
 }
 function ctMatchMail(m) {
   const idx = ctIndex();
-  if (m.source === 'mail') {
-    const e = (m.fromAddr || '').trim().toLowerCase();
+  // Outlook 메일은 source가 비어 있음 → 문자·통화가 아니면 메일 주소로 찾음
+  if (m.source !== 'sms' && m.source !== 'call') {
+    const e = ((m.fromAddr || '').match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/) || [''])[0].toLowerCase();
     return (e && idx.byEmail.get(e)) || null;
   }
   const k = phoneKey(m.fromAddr);
