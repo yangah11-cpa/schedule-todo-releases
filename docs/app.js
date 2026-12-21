@@ -609,7 +609,6 @@ function renderCal() {
       <button type="button" class="ym" data-nav="0" title="눌러서 이번 주로">${thu.m}월 ${wk}주<small>${a.m}/${a.d} ~ ${b.m}/${b.d}</small></button>
       <button type="button" class="nav-btn" data-nav="1" aria-label="다음 주">›</button>
     </div>
-    ${gmCands().length ? `<button type="button" class="gm-banner" data-gmc>✉ 메일에서 찾은 일정 후보 <b>${gmCands().length}</b>건 ›</button>` : ''}
     <div class="wbox"><div class="hweek" id="weekWrap">`;
   // 머리글: 요일·날짜·음력·휴일 (누르면 그날 새 일정)
   for (const [i, d] of days.entries()) {
