@@ -573,10 +573,10 @@ app.whenReady().then(() => {
       return r.canceled ? null : r.filePaths[0];
     })
   );
-  // Outlook에서 메일을 고른 채 Ctrl+Shift+E → 이 프로그램이 앞으로 나와 그 메일로 일정/할 일 만들기
+  // Outlook에서 메일을 고른 채 Ctrl+Shift+D → 이 프로그램이 앞으로 나와 그 메일로 일정/할 일 만들기
   try {
     let hotBusy = false;
-    const ok = globalShortcut.register('CommandOrControl+Shift+E', async () => {
+    const ok = globalShortcut.register('CommandOrControl+Shift+D', async () => {
       if (!win || win.isDestroyed() || hotBusy) return;
       hotBusy = true;
       try {
@@ -597,7 +597,12 @@ app.whenReady().then(() => {
         hotBusy = false;
       }
     });
-    if (!ok) console.warn('단축키 Ctrl+Shift+E를 다른 프로그램이 쓰고 있습니다.');
+    if (!ok) {
+      console.warn('단축키 Ctrl+Shift+D를 다른 프로그램이 쓰고 있습니다.');
+      setTimeout(() => {
+        dialog.showMessageBox({ type: 'warning', title: '일정할일', message: '단축키 Ctrl+Shift+D를 다른 프로그램이 이미 쓰고 있어 등록하지 못했습니다.', detail: '그 프로그램을 끄고 일정할일을 다시 켜면 등록됩니다. 메일 탭의 "선택한 메일로…" 버튼은 그대로 쓸 수 있습니다.' }).catch(() => {});
+      }, 3000);
+    }
   } catch {
     /* 무시 */
   }
