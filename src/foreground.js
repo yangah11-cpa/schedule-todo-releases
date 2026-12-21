@@ -21,10 +21,10 @@ $name = (Get-Process -Id $procId).ProcessName
 $copied = 0
 if (${copy ? '$true' : '$false'} -and $name -notmatch '^(OUTLOOK|WindowsTerminal|cmd|powershell|pwsh|conhost|wt|mintty|putty|일정할일|electron)$') {
   $seq = [StW]::GetClipboardSequenceNumber()
-  # 사용자가 누른 Ctrl·Shift·E를 뗄 때까지 잠깐 기다린 뒤 Ctrl+C
+  # 사용자가 누른 Ctrl·Shift·D를 뗄 때까지 잠깐 기다린 뒤 Ctrl+C
   for ($i = 0; $i -lt 40; $i++) {
     $down = 0
-    foreach ($k in 0x10, 0x11, 0x45) { if (([StW]::GetAsyncKeyState($k) -band 0x8000) -ne 0) { $down++ } }
+    foreach ($k in 0x10, 0x11, 0x44) { if (([StW]::GetAsyncKeyState($k) -band 0x8000) -ne 0) { $down++ } }
     if ($down -eq 0) { break }
     Start-Sleep -Milliseconds 25
   }

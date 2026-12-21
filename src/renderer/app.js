@@ -2226,7 +2226,7 @@ async function openSettings(startPage = null) {
           <label class="checkline small"><input type="checkbox" id="s-mailauto" ${m.enabled ? 'checked' : ''}>30분마다 받은 편지함 확인</label>
           <div class="row gap8"><label class="small" for="s-maildays">확인 기간</label>
             <select class="inp" id="s-maildays" style="width:auto;height:34px">${[3, 7, 14, 30].map((d) => `<option value="${d}" ${m.days === d ? 'selected' : ''}>최근 ${d}일</option>`).join('')}</select></div>
-          <span class="note">메일을 고르고 <b>Ctrl+Shift+E</b> → 일정·할 일로 바로 만들기</span>
+          <span class="note">메일을 고르고 <b>Ctrl+Shift+D</b> → 일정·할 일로 바로 만들기</span>
           <div class="lbl" style="margin-top:6px">내 일정 단어 <span class="muted" style="font-weight:400">· 직접 저장한 제목에서 배움, 무시하면 점수 감소 (휴대폰과 공유)</span></div>
           <div class="kw-list">${
             learned
@@ -5461,7 +5461,7 @@ function openMailDialog() {
        <label class="checkline small"><input type="checkbox" id="mail-auto" ${m.enabled ? 'checked' : ''}>30분마다 자동 확인</label>
        <select class="inp small" id="mail-days" style="width:auto;height:32px">${[3, 7, 14, 30].map((d) => `<option value="${d}" ${m.days === d ? 'selected' : ''}>최근 ${d}일</option>`).join('')}</select>
        <div class="spacer"></div>
-       <button type="button" class="btn" data-pick title="Outlook에서 선택하거나 열어 둔 메일로 일정·할 일 만들기 (Ctrl+Shift+E)">선택한 메일로…</button>
+       <button type="button" class="btn" data-pick title="Outlook에서 선택하거나 열어 둔 메일로 일정·할 일 만들기 (Ctrl+Shift+D)">선택한 메일로…</button>
        <button type="button" class="btn" data-scan>지금 확인</button>
        <button type="button" class="btn primary" data-x>닫기</button>
      </div>`,
@@ -5693,7 +5693,7 @@ function openPickedMail(mail) {
        <div class="pk-found ${c ? '' : 'none'}"><b>찾은 날짜</b> ${h(foundTxt)}</div>
        <div class="pk-body">${c?.hits?.length ? highlightHtml(stripQuoted(mail.body || '').trim().slice(0, 2500), c.hits, h) : h(stripQuoted(mail.body || '').trim().slice(0, 2500))}</div>
      </div>
-     <div class="mfoot"><span class="note">Ctrl+Shift+E로 언제든 열 수 있습니다</span><div class="spacer"></div>
+     <div class="mfoot"><span class="note">Ctrl+Shift+D로 언제든 열 수 있습니다</span><div class="spacer"></div>
        <button type="button" class="btn" data-x>취소</button>
        <button type="button" class="btn" data-mk="todo">할 일로</button>
        <button type="button" class="btn primary" data-mk="event">일정으로</button></div>`,
@@ -6970,12 +6970,12 @@ function bindMailView() {
   });
 }
 
-/* ───────────── 카카오톡 등에서 복사한 글 → 일정 / 할 일 (Ctrl+Shift+E) ───────────── */
+/* ───────────── 카카오톡 등에서 복사한 글 → 일정 / 할 일 (Ctrl+Shift+D) ───────────── */
 function openClipChooser({ text = '', app = '', copied = false } = {}) {
   const isKakao = /kakao/i.test(app);
   const src = isKakao ? '카카오톡' : app && !/electron|일정/i.test(app) ? app : '복사한 글';
   if (!text.trim()) {
-    toast(isKakao ? '카톡 메시지를 복사(오른쪽 클릭 → 복사)한 뒤 Ctrl+Shift+E를 눌러 주세요.' : '복사한 글이 없습니다. 글을 복사한 뒤 Ctrl+Shift+E를 눌러 주세요.');
+    toast(isKakao ? '카톡 메시지를 복사(오른쪽 클릭 → 복사)한 뒤 Ctrl+Shift+D를 눌러 주세요.' : '복사한 글이 없습니다. 글을 복사한 뒤 Ctrl+Shift+D를 눌러 주세요.');
     return;
   }
   const today = D.today();
