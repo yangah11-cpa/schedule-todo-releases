@@ -540,6 +540,7 @@ app.whenReady().then(() => {
   ipcMain.handle('push:notify', wrap((msg) => pushHub.notify(msg)));
   ipcMain.handle('drive:save', wrap((name, text) => google.saveAppFile(name, text)));
   ipcMain.handle('drive:load', wrap((name) => google.loadAppFile(name)));
+  ipcMain.handle('drive:delete', wrap((name) => google.deleteAppFile(name)));
   ipcMain.handle('outlook:read', wrap((opt) => require('./outlook').readInbox(opt || {})));
   ipcMain.handle('outlook:selected', wrap(() => require('./outlook').readSelected()));
   ipcMain.handle('outlook:open', wrap((id) => require('./outlook').openItem(id)));

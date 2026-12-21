@@ -764,5 +764,6 @@ tr.tv-me td { background: #EFF5F7; }
 @media (max-width: 1150px) { .ct-next { display: none; } }
 .ct-auto { display: flex; align-items: center; gap: 10px; padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); }
 .ct-auto .ct-amut { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-pst { white-space: nowrap; color: var(--muted); }
 .ct-sw { display: flex; align-items: center; gap: 4px; color: var(--ink); white-space: nowrap; }
 .ct-auto .btn.sm { padding: 3px 9px; font-size: 12px; height: auto; }
