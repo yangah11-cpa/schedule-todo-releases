@@ -3511,7 +3511,7 @@ function ctAutoBar() {
     <label class="ct-sw"><input type="checkbox" id="ctAutoOn" ${c.on ? 'checked' : ''}> 자동 반영</label>
     <label class="ct-sw"><input type="checkbox" id="ctSweep" ${c.sweepDownloads !== false ? 'checked' : ''}> 다운로드에서 자동 이동</label>
     <label class="ct-sw"><input type="checkbox" id="ctCleanup" ${c.cleanup !== false ? 'checked' : ''}> 오래된 파일 정리(최신 3개)</label>
-    <span class="ct-amut">매주 ${WD[c.weekday ?? 1]} ${String(c.hour ?? 13).padStart(2, '0')}:00 · ${h(c.folder || '(폴더 미지정)')} · ${last}</span>
+    <span class="ct-amut">매주 ${WD[c.weekday ?? 1]} ${ctHours(c).map((x) => String(x).padStart(2, '0') + ':00').join('·')} · ${h(c.folder || '(폴더 미지정)')} · ${last}</span>
     <button type="button" class="btn sm" data-ctnow>지금 반영</button>
     <button type="button" class="btn sm" data-ctfolder>폴더 변경</button>
   </div>`;
@@ -3662,22 +3662,30 @@ function mergeContacts(parsed) {
 }
 
 // 자동 반영 설정
+const CT_HOURS = [14, 17]; // 매주 월 오후 2시·5시
 const ctAutoCfg = () => {
-  const c = ((S.data.settings ||= {}).contactsAuto ||= { on: true, folder: 'C:\\Users\\yanga\\OneDrive\\문서\\명함', weekday: 1, hour: 13, lastRun: 0, lastFile: '', lastMtime: 0 });
-  if (!c.schedV2) {
+  const c = ((S.data.settings ||= {}).contactsAuto ||= { on: true, folder: 'C:\\Users\\yanga\\OneDrive\\문서\\명함', weekday: 1, hours: CT_HOURS.slice(), lastRun: 0, lastFile: '', lastMtime: 0 });
+  if (!c.schedV3) {
     c.weekday = 1; // 월요일
-    c.hour = 13; // 오후 1시
+    c.hours = CT_HOURS.slice(); // 오후 2시·5시
+    c.hour = CT_HOURS[0]; // 예전 버전 호환
     c.schedV2 = true;
+    c.schedV3 = true;
   }
   return c;
 };
-const ctLastDue = (weekday, hour) => {
-  const now = new Date();
-  const d = new Date(now);
-  d.setHours(hour, 0, 0, 0);
-  d.setDate(d.getDate() - ((d.getDay() - weekday + 7) % 7));
-  if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 7);
-  return d.getTime();
+const ctHours = (c) => (Array.isArray(c.hours) && c.hours.length ? c.hours : [c.hour ?? 13]);
+// 지금 기준 가장 최근에 지난 회차(요일·시각 여러 개 중 가장 늦은 것)
+const ctLastDue = (weekday, hours, now = new Date()) => {
+  let best = 0;
+  for (const hour of [].concat(hours)) {
+    const d = new Date(now);
+    d.setHours(hour, 0, 0, 0);
+    d.setDate(d.getDate() - ((d.getDay() - weekday + 7) % 7));
+    if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 7);
+    best = Math.max(best, d.getTime());
+  }
+  return best;
 };
 
 // 폴더의 최신 엑셀을 읽어 병합
@@ -3732,7 +3740,7 @@ async function autoImportContacts({ force } = {}) {
 function ctAutoTick() {
   const c = ctAutoCfg();
   if (!c.on || !c.folder) return;
-  const due = ctLastDue(c.weekday ?? 2, c.hour ?? 12);
+  const due = ctLastDue(c.weekday ?? 1, ctHours(c));
   if ((c.lastRun || 0) >= due) return;
   c.lastRun = due;
   save();
