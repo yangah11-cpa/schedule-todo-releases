@@ -745,6 +745,23 @@ tr.tv-me td { background: #EFF5F7; }
 .ct-dl { color: var(--muted); width: 92px; white-space: nowrap; }
 
 /* 연락처 자동 반영 상태줄 */
+/* 검색창과 마지막 실행 칸은 반반 */
+.ct-bar .ct-search, .ct-last { flex: 1 1 0; min-width: 0; }
+.ct-last { position: relative; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 6px 0 12px; border: 1px solid var(--line2); border-radius: 6px; background: #fff; font-size: 12px; }
+.ct-dot { width: 8px; height: 8px; border-radius: 999px; background: #A3A19B; flex: none; }
+.ct-dot.done { background: #2E8B57; }
+.ct-dot.fail { background: var(--sun); }
+.ct-fail { color: var(--sun); }
+.ct-ltxt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-next { color: var(--muted); }
+.ct-last .btn.sm { padding: 3px 9px; font-size: 12px; height: auto; flex: none; white-space: nowrap; }
+.ct-hist { position: absolute; right: 0; top: 100%; margin-top: 4px; width: 520px; max-height: 60vh; overflow: auto; z-index: 5; padding: 4px 0; background: #fff; border: 1px solid var(--line2); border-radius: 8px; box-shadow: 0 8px 24px rgba(38, 52, 58, .18); }
+.ct-hist table { width: 100%; border-collapse: collapse; }
+.ct-hist th { text-align: left; font-weight: 500; color: var(--muted); }
+.ct-hist th, .ct-hist td { padding: 6px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.ct-hist td:nth-child(-n+2) { white-space: nowrap; }
+.ct-hist tr:last-child td { border-bottom: 0; }
+@media (max-width: 1150px) { .ct-next { display: none; } }
 .ct-auto { display: flex; align-items: center; gap: 10px; padding: 8px 20px; border-bottom: 1px solid var(--line); background: var(--panel); font-size: 12px; color: var(--muted); }
 .ct-auto .ct-amut { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ct-sw { display: flex; align-items: center; gap: 4px; color: var(--ink); white-space: nowrap; }
