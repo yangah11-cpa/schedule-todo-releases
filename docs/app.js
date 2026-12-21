@@ -8,6 +8,7 @@ import { parseQuickAdd } from './lib/recur.js';
 import { solarPayload, lunarTargets, lunarPayload, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
 import { parseShared, mailCandidates, mailFp, setKeywords, extractWords, scoreWords, mergeKeywords, keywordsOf, BASE_KEYS, highlightHtml, cleanSubject } from './lib/mailparse.js';
 import { gmailClient, GMAIL_SCOPE, GMAIL } from './lib/gmail.js';
+import { unpackContacts, searchContacts, parseQuery, telHref } from './lib/ctsearch.js';
 
 /* ───────────── 공통 ───────────── */
 const $ = (s, r = document) => r.querySelector(s);
@@ -128,7 +129,7 @@ const PUSH_LIST_TITLE = '일정&할일 알림 연결 (지우지 마세요)';
 const LUNAR_YEARS = 10;
 
 const S = {
-  tab: { '#todo': 'todo', '#team': 'team' }[location.hash] || 'cal',
+  tab: { '#todo': 'todo', '#team': 'team', '#contacts': 'contacts' }[location.hash] || 'cal',
   mailSum: store.get('st.mailsum', null),
   mailDone: store.get('st.maildone', {}),
   cursor: D.today(),
@@ -142,6 +143,9 @@ const S = {
   loading: false,
   hist: store.get('st.hist', {}),
   team: store.get('st.team', null),
+  contacts: store.get('st.contacts', null), // PC가 보낸 연락처 { modified, asOf, list }
+  ctQ: '',
+  ctSel: null, // 상세로 연 연락처
 };
 
 /* ───────────── 로그인 (Google Identity Services) ───────────── */
@@ -193,6 +197,8 @@ function signOut() {
   if (token?.v && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token.v, () => {});
   token = null;
   store.set('st.token', null);
+  S.contacts = null; // 연락처는 로그아웃하면 폰에서 지움
+  store.set('st.contacts', null);
   showGate();
 }
 
@@ -452,13 +458,50 @@ async function loadTeam() {
   }
 }
 
+/* 연락처: PC가 구글 드라이브 앱 전용 숨김 공간에 올린 contacts.json 을 받아 폰에 보관 */
+async function loadContacts() {
+  try {
+    const q = new URLSearchParams({ spaces: 'appDataFolder', q: "name='contacts.json'", fields: 'files(id,modifiedTime)' });
+    let list;
+    S.ctErr = null;
+    try {
+      list = await api(DRIVE, `/files?${q}`);
+      S.ctNeedsAuth = false;
+    } catch (e) {
+      if (e.code === 'auth') return;
+      if (e.status === 403 || e.status === 401) S.ctNeedsAuth = true;
+      else S.ctErr = `연락처를 불러오지 못했습니다: ${e.message}`;
+      return;
+    }
+    const f = list.files?.[0];
+    if (!f) {
+      // PC에서 "휴대폰으로 보내기"를 끄면 드라이브 사본이 지워짐 → 폰에 보관한 것도 지움
+      S.contacts = null;
+      store.set('st.contacts', null);
+      return;
+    }
+    if (S.contacts && S.contacts.modified === f.modifiedTime) return;
+    const r = await fetch(`${DRIVE}/files/${encodeURIComponent(f.id)}?alt=media`, { headers: { Authorization: `Bearer ${token.v}` } });
+    if (!r.ok) {
+      S.ctErr = `연락처를 받지 못했습니다 (${r.status}).`;
+      return;
+    }
+    const d = await r.json();
+    S.contacts = { modified: f.modifiedTime, asOf: d.asOf || null, list: unpackContacts(d) };
+    store.set('st.contacts', S.contacts);
+    S.ctSel = null;
+  } catch {
+    /* 연락처 없음 */
+  }
+}
+
 async function refreshAll() {
   if (!tokenOk()) return needAuth();
   S.loading = true;
   $('#btnRefresh').classList.add('spin');
   try {
     await loadCalendars();
-    await Promise.all([loadEvents(), loadTasks(), loadTeam(), syncKw(), loadMailSum()]);
+    await Promise.all([loadEvents(), loadTasks(), loadTeam(), loadContacts(), syncKw(), loadMailSum()]);
     scanGmail(); // 기다리지 않음 (끝나면 후보 표시)
   } catch (e) {
     if (e.code !== 'auth') toast(`불러오기 실패: ${e.message}`);
@@ -714,6 +757,115 @@ function renderTeamWeek(days) {
   return html;
 }
 
+/* ───────────── 화면: 연락처 (검색창만, 전체 목록은 보이지 않음) ───────────── */
+function renderContacts() {
+  const v = $('#viewContacts');
+  if (!$('#csQ', v)) {
+    v.innerHTML = `<form class="cs" autocomplete="off" action="#">
+      <div class="cs-box">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input id="csQ" type="search" enterkeyhint="search" placeholder="이름·회사·전화번호·메일로 검색" aria-label="연락처 검색">
+        <button type="button" class="cs-x" data-csclear aria-label="지우기">✕</button>
+      </div>
+      <div id="csOut"></div>
+    </form>`;
+  }
+  $('#csQ', v).value = S.ctQ;
+  renderContactsOut();
+}
+const ctResults = () => searchContacts(S.contacts?.list || [], S.ctQ);
+// 이름·회사에서 검색어 부분 강조
+function ctMark(s, terms) {
+  const raw = String(s || '');
+  const lw = raw.toLowerCase();
+  const on = new Array(raw.length).fill(false);
+  for (const t of terms) {
+    const w = t.text || t.phone;
+    if (!w) continue;
+    let i = lw.indexOf(w);
+    while (i >= 0) {
+      for (let k = i; k < i + w.length; k++) on[k] = true;
+      i = lw.indexOf(w, i + w.length);
+    }
+  }
+  let out = '';
+  let open = false;
+  for (let k = 0; k < raw.length; k++) {
+    if (on[k] !== open) {
+      out += on[k] ? '<mark>' : '</mark>';
+      open = on[k];
+    }
+    out += h(raw[k]);
+  }
+  return out + (open ? '</mark>' : '');
+}
+function renderContactsOut() {
+  const el = $('#csOut');
+  if (!el) return;
+  $('.cs-x')?.toggleAttribute('hidden', !S.ctQ);
+  const c = S.contacts;
+  if (!c || !c.list?.length) {
+    if (S.ctNeedsAuth)
+      el.innerHTML = '<div class="cs-hint">연락처를 받으려면 권한을 한 번 더 허용해 주세요.<br><button type="button" class="btn primary" data-reauth style="margin-top:10px">권한 허용</button></div>';
+    else
+      el.innerHTML = `<div class="cs-hint">${h(S.ctErr || 'PC에서 보낸 연락처가 아직 없습니다.')}<br><span class="xs">PC 프로그램 연락처 탭에서 "휴대폰으로 보내기"를 켠 뒤 여기서 새로고침하세요.</span></div>`;
+    return;
+  }
+  const when = c.asOf ? `${+c.asOf.slice(5, 7)}/${+c.asOf.slice(8, 10)} ${c.asOf.slice(11, 16)} PC에서 받음` : '';
+  if (!S.ctQ.trim()) {
+    el.innerHTML = `<div class="cs-meta">연락처 ${c.list.length}명${when ? ' · ' + when : ''}${S.ctErr ? ` · <span style="color:var(--sun)">${h(S.ctErr)}</span>` : ''}</div>
+      <div class="cs-hint">찾을 사람의 이름, 회사, 전화번호, 메일 일부를 입력하세요.<br><span class="xs">여러 단어는 모두 맞는 사람만 찾습니다 (예: 가나 김민)</span></div>`;
+    return;
+  }
+  const res = ctResults();
+  if (!res.length) {
+    el.innerHTML = '<div class="cs-meta">0명</div><div class="cs-hint">찾는 연락처가 없습니다.</div>';
+    return;
+  }
+  if (res.length === 1) {
+    el.innerHTML = `<div class="cs-meta">1명 찾음</div>${ctDetailHtml(res[0], false)}`;
+    return;
+  }
+  if (S.ctSel && res.includes(S.ctSel)) {
+    el.innerHTML = ctDetailHtml(S.ctSel, res.length);
+    return;
+  }
+  const terms = parseQuery(S.ctQ);
+  const MAX = 100;
+  el.innerHTML = `<div class="cs-meta">${res.length}명 찾음${res.length > MAX ? ` · 앞의 ${MAX}명만 표시` : ''}</div>
+    <div class="cs-list">${res
+      .slice(0, MAX)
+      .map(
+        (x, i) =>
+          `<button type="button" class="cs-row" data-ci="${i}"><span class="cs-co">${x.co ? ctMark(x.co, terms) : '<span class="muted">회사 없음</span>'}</span><span class="cs-nm">${ctMark(x.name, terms)}</span><span class="chev" aria-hidden="true">›</span></button>`
+      )
+      .join('')}</div>`;
+}
+function ctDetailHtml(c, backN) {
+  const sub = [c.co, c.dept, c.title].filter(Boolean).map(h).join(' · ');
+  const mob = telHref(c.mobile);
+  const tel = telHref(c.tel);
+  const call = mob || tel;
+  const acts = [
+    call ? `<a class="p" href="tel:${call}">전화</a>` : '',
+    mob ? `<a href="sms:${mob}">문자</a>` : '',
+    c.email ? `<a href="mailto:${encodeURIComponent(c.email).replace(/%40/g, '@')}">메일</a>` : '',
+  ].join('');
+  const row = (lb, val, href) => (val ? `<tr><td>${lb}</td><td>${href ? `<a href="${href}">${h(val)}</a>` : h(val)}</td></tr>` : '');
+  return `<div class="cd">
+    ${backN ? `<button type="button" class="cd-back" data-csback>‹ 검색 결과 ${backN}명</button>` : ''}
+    <div class="cd-nm">${h(c.name)}</div>${sub ? `<div class="cd-sub">${sub}</div>` : ''}
+    ${acts ? `<div class="cd-acts">${acts}</div>` : ''}
+    <table class="cd-t">
+      ${row('핸드폰', c.mobile, mob ? `tel:${mob}` : '')}
+      ${row('근무처 전화', c.tel, tel ? `tel:${tel}` : '')}
+      ${row('메일주소', c.email, c.email ? `mailto:${encodeURIComponent(c.email).replace(/%40/g, '@')}` : '')}
+      ${row('팩스', c.fax)}
+      ${row('근무지 주소', c.addr)}
+      ${row('메모', c.memo)}
+    </table></div>`;
+}
+
 /* ───────────── 화면: 할 일 ───────────── */
 function taskMeta(t) {
   const today = D.today();
@@ -876,16 +1028,18 @@ function render() {
   $('#viewTodo').hidden = S.tab !== 'todo';
   $('#viewMail').hidden = S.tab !== 'mail';
   $('#viewTeam').hidden = S.tab !== 'team';
+  $('#viewContacts').hidden = S.tab !== 'contacts';
   renderMailBadge();
   $$('.tabbar button').forEach((b) => {
     const on = b.dataset.tab === S.tab;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', on);
   });
-  $('#topTitle').textContent = { cal: '일정', todo: '할 일', mail: '메일·문자·통화', team: '팀 일정' }[S.tab];
+  $('#topTitle').textContent = { cal: '일정', todo: '할 일', mail: '메일·문자·통화', team: '팀 일정', contacts: '연락처' }[S.tab];
   if (S.tab === 'cal') renderCal();
   else if (S.tab === 'todo') renderTodo();
   else if (S.tab === 'team') renderTeam();
+  else if (S.tab === 'contacts') renderContacts();
   else renderMail();
 }
 
@@ -1663,11 +1817,47 @@ function bind() {
     const dy = e.changedTouches[0].clientY - ty;
     tx = null;
     if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.8 || Date.now() - tt > 800) return;
-    // 일정 → 할 일 → 팀 일정 → (다시) 일정
-    const order = ['cal', 'todo', 'team'];
+    // 일정 → 할 일 → 팀 일정 → 연락처 → (다시) 일정
+    const order = ['cal', 'todo', 'team', 'contacts'];
     const i = (order.indexOf(S.tab) + (dx < 0 ? 1 : -1) + order.length) % order.length;
     goTab(order[i], dx < 0 ? 'left' : 'right');
   }, { passive: true });
+  // 연락처 검색: 글자를 칠 때마다 결과만 다시 그림(검색창은 그대로 두어 키보드 유지)
+  $('#viewContacts').addEventListener('input', (e) => {
+    if (e.target.id !== 'csQ') return;
+    S.ctQ = e.target.value;
+    S.ctSel = null;
+    renderContactsOut();
+  });
+  $('#viewContacts').addEventListener('submit', (e) => {
+    e.preventDefault();
+    $('#csQ')?.blur(); // 검색 누르면 키보드 내림
+  });
+  $('#viewContacts').addEventListener('click', (e) => {
+    if (e.target.closest('[data-csclear]')) {
+      S.ctQ = '';
+      S.ctSel = null;
+      const q = $('#csQ');
+      q.value = '';
+      renderContactsOut();
+      return q.focus();
+    }
+    if (e.target.closest('[data-csback]')) {
+      S.ctSel = null;
+      return renderContactsOut();
+    }
+    const row = e.target.closest('[data-ci]');
+    if (row) {
+      S.ctSel = ctResults()[+row.dataset.ci] || null;
+      renderContactsOut();
+      return window.scrollTo(0, 0);
+    }
+    if (e.target.closest('[data-reauth]'))
+      return signIn('consent')
+        .then(() => loadContacts())
+        .then(render)
+        .catch((er) => toast(er.message));
+  });
   $('#viewTeam').addEventListener('click', (e) => {
     const nav = e.target.closest('[data-nav]');
     if (nav) return move(+nav.dataset.nav);

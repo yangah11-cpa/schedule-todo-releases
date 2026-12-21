@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('api', {
   focus: call('app:focus'),
   prefs: { get: call('prefs:get'), set: call('prefs:set') },
   push: { init: call('push:init'), notify: call('push:notify') },
-  drive: { save: call('drive:save'), load: call('drive:load') },
+  drive: { save: call('drive:save'), load: call('drive:load'), delete: call('drive:delete') },
   team: { open: call('team:open') },
   audit: { open: call('audit:open'), export: call('audit:export') },
   contacts: { import: call('contacts:import'), newest: call('contacts:newest'), pickFolder: call('contacts:pickFolder'), sweep: call('contacts:sweep'), cleanup: call('contacts:cleanup') },

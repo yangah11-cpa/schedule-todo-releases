@@ -3,6 +3,7 @@ import { solarToLunar, lunarToSolar, LUNAR_MAX_YEAR } from './lib/lunar.js';
 import { expandEvent, nextOccurrence, firstOnOrAfter, describeRule, parseQuickAdd, EVENT_REPEAT_LABEL } from './lib/recur.js';
 import { getHolidays } from './lib/holidays.js';
 import { ctWhen, ctNextDue, ctLogEntry, ctPushLog, ctResultText, ctExtraText } from './lib/ctrun.js';
+import { packContacts, hashText, CT_PHONE_FILE } from './lib/ctphone.js';
 import { solarPayload, lunarTargets, lunarPayload, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
 import { parseTeamWorkbook, myEngagements, teamOn, sameClient } from './lib/team.js';
 import { detectSheet as detectAuditSheet, computeRow as computeAuditRow, searchContracts as searchAuditContracts, DEFAULT_PROCS as AUDIT_PROCS, parseClipboardTable, mergePartner } from './lib/audit.js';
@@ -3540,6 +3541,8 @@ function ctAutoBar() {
     <label class="ct-sw"><input type="checkbox" id="ctAutoOn" ${c.on ? 'checked' : ''}> 자동 반영</label>
     <label class="ct-sw"><input type="checkbox" id="ctSweep" ${c.sweepDownloads !== false ? 'checked' : ''}> 다운로드에서 자동 이동</label>
     <label class="ct-sw"><input type="checkbox" id="ctCleanup" ${c.cleanup !== false ? 'checked' : ''}> 오래된 파일 정리(최신 3개)</label>
+    <label class="ct-sw" title="구글 드라이브의 앱 전용 숨김 공간으로만 보냅니다. 끄면 드라이브의 사본을 지웁니다."><input type="checkbox" id="ctPhone" ${c.phone !== false ? 'checked' : ''}> 휴대폰으로 보내기</label>
+    <span class="ct-pst${c.phoneErr && c.phone !== false ? ' ct-fail' : ''}" id="ctPhoneSt">${h(ctPhoneText())}</span>
     <span class="ct-amut">매주 ${WD[c.weekday ?? 1]} ${ctHours(c).map((x) => String(x).padStart(2, '0') + ':00').join('·')} · ${h(c.folder || '(폴더 미지정)')} · ${last}</span>
     <button type="button" class="btn sm" data-ctnow>지금 반영</button>
     <button type="button" class="btn sm" data-ctfolder>폴더 변경</button>
@@ -3778,12 +3781,94 @@ async function ctRun({ force, auto }) {
   c.log = ctPushLog(c.log, ctLogEntry(res, { auto, at }));
   save();
   ctRefreshLast();
+  if (res.ok && !res.skipped) ctPhoneSync();
   return res;
+}
+
+/* ───── 휴대폰 앱으로 연락처 보내기: 구글 드라이브 앱 전용 숨김 공간(appDataFolder)의 contacts.json ─────
+   내용이 바뀌었을 때만 올림(해시 비교). 15분 확인 때도 불러 PC에서 고친 내용까지 따라가게 함. */
+let _ctPhoneBusy = false;
+function ctPhoneText() {
+  const c = ctAutoCfg();
+  if (c.phone === false) return '';
+  if (c.phoneErr) return `보내지 못함: ${c.phoneErr}`;
+  if (c.phoneAt) return `보냄 ${ctWhen(c.phoneAt)} · ${c.phoneN || 0}명`;
+  return '아직 보내지 않음';
+}
+const ctPhoneRefresh = () => {
+  const el = document.getElementById('ctPhoneSt');
+  if (!el) return;
+  el.textContent = ctPhoneText();
+  el.classList.toggle('ct-fail', !!ctAutoCfg().phoneErr);
+};
+async function ctPhoneSync({ force = false, manual = false } = {}) {
+  const c = ctAutoCfg();
+  if (c.phone === false || _ctPhoneBusy) return;
+  const fail = (msg) => {
+    c.phoneErr = msg;
+    save();
+    ctPhoneRefresh();
+    if (manual) toast('연락처를 휴대폰으로 보내지 못했습니다: ' + msg);
+  };
+  if (!S.g?.connected) return fail('Google에 연결되어 있지 않습니다.');
+  if (!S.g.drive) return fail('드라이브 권한이 없습니다. 설정 → "드라이브 권한 추가 (다시 연결)"을 눌러 주세요.');
+  const pack = packContacts(contacts());
+  const body = JSON.stringify(pack.c);
+  const hash = hashText(body);
+  if (!force && c.phoneHash === hash && !c.phoneErr) return;
+  _ctPhoneBusy = true;
+  try {
+    const r = await window.api.drive.save(CT_PHONE_FILE, JSON.stringify({ ...pack, asOf: nowLocal() }));
+    if (!r?.ok) return fail(r?.error || '알 수 없는 오류');
+    c.phoneHash = hash;
+    c.phoneAt = Date.now();
+    c.phoneN = pack.c.length;
+    c.phoneErr = '';
+    c.phoneDelPending = false;
+    save();
+    ctPhoneRefresh();
+    if (manual) toast(`연락처 ${pack.c.length}명을 휴대폰으로 보냈습니다. 휴대폰 앱에서 새로고침하세요.`);
+  } catch (e) {
+    fail(e.message || String(e));
+  } finally {
+    _ctPhoneBusy = false;
+  }
+}
+// 끄면 드라이브의 사본을 지움(휴대폰 앱도 다음 새로고침 때 지움)
+async function ctPhoneOff() {
+  const c = ctAutoCfg();
+  c.phoneHash = '';
+  c.phoneAt = 0;
+  c.phoneErr = '';
+  save();
+  ctPhoneRefresh();
+  if (!S.g?.connected || !S.g.drive) {
+    c.phoneDelPending = true;
+    save();
+    return toast('휴대폰으로 보내기를 껐습니다. (Google 미연결이라 드라이브 사본은 연결되면 지웁니다)');
+  }
+  try {
+    const r = await window.api.drive.delete(CT_PHONE_FILE);
+    if (!r?.ok) throw new Error(r?.error || '알 수 없는 오류');
+    toast('휴대폰으로 보내기를 껐습니다. 드라이브의 연락처 사본을 지웠습니다.');
+  } catch (e) {
+    c.phoneDelPending = true;
+    save();
+    toast('휴대폰으로 보내기를 껐지만 드라이브 사본을 지우지 못했습니다: ' + (e.message || e));
+  }
 }
 
 // 스케줄 확인: 매주 지정 요일·시각이 지났고 아직 반영 안 했으면 자동 실행
 function ctAutoTick() {
   const c = ctAutoCfg();
+  if (c.phone === false && c.phoneDelPending && S.g?.connected && S.g.drive)
+    window.api.drive.delete(CT_PHONE_FILE).then((r) => {
+      if (r?.ok) {
+        c.phoneDelPending = false;
+        save();
+      }
+    }).catch(() => {});
+  ctPhoneSync(); // 바뀐 내용이 있을 때만 올림
   if (!c.on || !c.folder) return;
   const due = ctLastDue(c.weekday ?? 1, ctHours(c));
   if ((c.lastRun || 0) >= due) return;
@@ -3813,6 +3898,7 @@ async function importContacts() {
   const m = mergeContacts(parsed);
   save();
   renderContactsTab();
+  ctPhoneSync();
   toast(`엑셀 반영: ${m.add}명 추가, ${m.upd}명 갱신 (총 ${m.total}명)`);
 }
 
@@ -3848,6 +3934,11 @@ function bindContactsTab() {
       ctAutoCfg().cleanup = e.target.checked;
       save();
       toast(e.target.checked ? '반영 후 최신 3개만 남기고 정리합니다.' : '오래된 파일 정리를 껐습니다.');
+    } else if (e.target.id === 'ctPhone') {
+      ctAutoCfg().phone = e.target.checked;
+      save();
+      if (e.target.checked) ctPhoneSync({ force: true, manual: true });
+      else ctPhoneOff();
     }
   });
   // 최근 기록 목록: 바깥을 누르거나 Esc로 닫기

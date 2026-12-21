@@ -270,6 +270,20 @@ class GoogleCalendar {
     return j.id;
   }
 
+  /** 앱 전용 숨김 공간의 파일 지우기 (없으면 false) */
+  async deleteAppFile(name) {
+    const q = new URLSearchParams({ spaces: 'appDataFolder', q: `name='${name.replace(/'/g, "\\'")}'`, fields: 'files(id)' });
+    const found = await this.api('GET', `/files?${q}`, null, true, DRIVE_API);
+    const ids = (found.files || []).map((f) => f.id);
+    if (!ids.length) return false;
+    const token = await this._accessToken();
+    for (const id of ids) {
+      const r = await fetch(`${DRIVE_API}/files/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok && r.status !== 404) throw Object.assign(new Error(`드라이브 삭제 실패 (${r.status})`), { status: r.status });
+    }
+    return true;
+  }
+
   /** 앱 전용 숨김 공간의 파일 읽기 (없으면 null) */
   async loadAppFile(name) {
     const q = new URLSearchParams({ spaces: 'appDataFolder', q: `name='${name.replace(/'/g, "\\'")}'`, fields: 'files(id)' });
