@@ -2,6 +2,7 @@ import * as D from './lib/dates.js';
 import { solarToLunar, lunarToSolar, LUNAR_MAX_YEAR } from './lib/lunar.js';
 import { expandEvent, nextOccurrence, firstOnOrAfter, describeRule, parseQuickAdd, EVENT_REPEAT_LABEL } from './lib/recur.js';
 import { getHolidays } from './lib/holidays.js';
+import { ctWhen, ctNextDue, ctLogEntry, ctPushLog, ctResultText, ctExtraText } from './lib/ctrun.js';
 import { solarPayload, lunarTargets, lunarPayload, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
 import { parseTeamWorkbook, myEngagements, teamOn, sameClient } from './lib/team.js';
 import { detectSheet as detectAuditSheet, computeRow as computeAuditRow, searchContracts as searchAuditContracts, DEFAULT_PROCS as AUDIT_PROCS, parseClipboardTable, mergePartner } from './lib/audit.js';
@@ -3481,6 +3482,7 @@ function renderContactsTab() {
         <input id="ctQ" class="ct-q" type="search" placeholder="이름·회사·부서·직함·메일·전화 검색" autocomplete="off">
       </div>
       <span class="ct-cnt" id="ctCnt"></span>
+      <div class="ct-last" id="ctLast">${ctLastBox()}</div>
       <button type="button" class="btn" data-ctimport>📥 엑셀 불러오기</button>
     </div>
     ${ctAutoBar()}
@@ -3503,6 +3505,33 @@ function renderContactsTab() {
   }
 }
 
+// 검색창 오른쪽 '마지막 실행' 칸(+ 최근 기록 목록)
+function ctLastBox() {
+  const c = ctAutoCfg();
+  const log = Array.isArray(c.log) ? c.log : [];
+  const e = log[0];
+  const next = c.on ? '다음 ' + ctWhen(ctNextDue(c.weekday ?? 1, ctHours(c))) : '자동 반영 꺼짐';
+  const extra = e ? ctExtraText(e) : '';
+  const head = e
+    ? `<b>마지막 실행 ${ctWhen(e.at)}</b> · <span class="${e.kind === 'fail' ? 'ct-fail' : ''}">${h(ctResultText(e))}</span>${extra ? ' · ' + h(extra) : ''}`
+    : '<b>마지막 실행</b> · 기록 없음';
+  const tip = e ? `마지막 실행 ${ctWhen(e.at)} · ${ctResultText(e)}${extra ? ' · ' + extra : ''} · ${next}` : next;
+  const list = CT.hist
+    ? `<div class="ct-hist"><table><thead><tr><th>실행</th><th>방식</th><th>결과</th></tr></thead><tbody>${
+        log.map((x) => {
+          const ex = ctExtraText(x);
+          return `<tr title="${h(x.file || '')}"><td>${ctWhen(x.at)}</td><td>${x.auto ? '자동' : '수동'}</td><td class="${x.kind === 'fail' ? 'ct-fail' : ''}">${h(ctResultText(x))}${ex ? ' · ' + h(ex) : ''}</td></tr>`;
+        }).join('') || '<tr><td colspan="3" class="ct-mut">아직 기록이 없습니다.</td></tr>'
+      }</tbody></table></div>`
+    : '';
+  return `<span class="ct-dot ${e ? e.kind : ''}"></span><span class="ct-ltxt" title="${h(tip)}">${head}<span class="ct-next"> · ${next}</span></span>
+    <button type="button" class="btn sm" data-cthist aria-expanded="${CT.hist ? 'true' : 'false'}">최근 기록 ${CT.hist ? '▴' : '▾'}</button>${list}`;
+}
+const ctRefreshLast = () => {
+  const el = $('#ctLast');
+  if (el) el.innerHTML = ctLastBox();
+};
+
 function ctAutoBar() {
   const c = ctAutoCfg();
   const WD = ['일', '월', '화', '수', '목', '금', '토'];
@@ -3511,7 +3540,7 @@ function ctAutoBar() {
     <label class="ct-sw"><input type="checkbox" id="ctAutoOn" ${c.on ? 'checked' : ''}> 자동 반영</label>
     <label class="ct-sw"><input type="checkbox" id="ctSweep" ${c.sweepDownloads !== false ? 'checked' : ''}> 다운로드에서 자동 이동</label>
     <label class="ct-sw"><input type="checkbox" id="ctCleanup" ${c.cleanup !== false ? 'checked' : ''}> 오래된 파일 정리(최신 3개)</label>
-    <span class="ct-amut">매주 ${WD[c.weekday ?? 1]} ${String(c.hour ?? 13).padStart(2, '0')}:00 · ${h(c.folder || '(폴더 미지정)')} · ${last}</span>
+    <span class="ct-amut">매주 ${WD[c.weekday ?? 1]} ${ctHours(c).map((x) => String(x).padStart(2, '0') + ':00').join('·')} · ${h(c.folder || '(폴더 미지정)')} · ${last}</span>
     <button type="button" class="btn sm" data-ctnow>지금 반영</button>
     <button type="button" class="btn sm" data-ctfolder>폴더 변경</button>
   </div>`;
@@ -3662,22 +3691,30 @@ function mergeContacts(parsed) {
 }
 
 // 자동 반영 설정
+const CT_HOURS = [14, 17]; // 매주 월 오후 2시·5시
 const ctAutoCfg = () => {
-  const c = ((S.data.settings ||= {}).contactsAuto ||= { on: true, folder: 'C:\\Users\\yanga\\OneDrive\\문서\\명함', weekday: 1, hour: 13, lastRun: 0, lastFile: '', lastMtime: 0 });
-  if (!c.schedV2) {
+  const c = ((S.data.settings ||= {}).contactsAuto ||= { on: true, folder: 'C:\\Users\\yanga\\OneDrive\\문서\\명함', weekday: 1, hours: CT_HOURS.slice(), lastRun: 0, lastFile: '', lastMtime: 0 });
+  if (!c.schedV3) {
     c.weekday = 1; // 월요일
-    c.hour = 13; // 오후 1시
+    c.hours = CT_HOURS.slice(); // 오후 2시·5시
+    c.hour = CT_HOURS[0]; // 예전 버전 호환
     c.schedV2 = true;
+    c.schedV3 = true;
   }
   return c;
 };
-const ctLastDue = (weekday, hour) => {
-  const now = new Date();
-  const d = new Date(now);
-  d.setHours(hour, 0, 0, 0);
-  d.setDate(d.getDate() - ((d.getDay() - weekday + 7) % 7));
-  if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 7);
-  return d.getTime();
+const ctHours = (c) => (Array.isArray(c.hours) && c.hours.length ? c.hours : [c.hour ?? 13]);
+// 지금 기준 가장 최근에 지난 회차(요일·시각 여러 개 중 가장 늦은 것)
+const ctLastDue = (weekday, hours, now = new Date()) => {
+  let best = 0;
+  for (const hour of [].concat(hours)) {
+    const d = new Date(now);
+    d.setHours(hour, 0, 0, 0);
+    d.setDate(d.getDate() - ((d.getDay() - weekday + 7) % 7));
+    if (d.getTime() > now.getTime()) d.setDate(d.getDate() - 7);
+    best = Math.max(best, d.getTime());
+  }
+  return best;
 };
 
 // 폴더의 최신 엑셀을 읽어 병합
@@ -3728,16 +3765,34 @@ async function autoImportContacts({ force } = {}) {
   return { ok: true, fileName: d.fileName, swept, cleaned, ...m };
 }
 
+// 반영 실행 + 결과 기록(자동·수동 공통)
+async function ctRun({ force, auto }) {
+  const at = Date.now();
+  let res;
+  try {
+    res = await autoImportContacts({ force });
+  } catch (e) {
+    res = { ok: false, msg: e.message || String(e) };
+  }
+  const c = ctAutoCfg();
+  c.log = ctPushLog(c.log, ctLogEntry(res, { auto, at }));
+  save();
+  ctRefreshLast();
+  return res;
+}
+
 // 스케줄 확인: 매주 지정 요일·시각이 지났고 아직 반영 안 했으면 자동 실행
 function ctAutoTick() {
   const c = ctAutoCfg();
   if (!c.on || !c.folder) return;
-  const due = ctLastDue(c.weekday ?? 2, c.hour ?? 12);
+  const due = ctLastDue(c.weekday ?? 1, ctHours(c));
   if ((c.lastRun || 0) >= due) return;
   c.lastRun = due;
   save();
-  autoImportContacts({}).then((res) => {
-    if (res.ok && !res.skipped && (res.add || res.upd)) toast(`명함 자동 반영: ${res.add}명 추가, ${res.upd}명 갱신`);
+  ctRun({ auto: true }).then((res) => {
+    if (!res.ok) return toast('명함 자동 반영 실패: ' + res.msg);
+    if (res.skipped) return toast('명함 자동 반영: 새 파일이 없습니다.');
+    toast(`명함 자동 반영: ${res.add}명 추가, ${res.upd}명 갱신`);
   });
 }
 
@@ -3783,6 +3838,7 @@ function bindContactsTab() {
     } else if (e.target.id === 'ctAutoOn') {
       ctAutoCfg().on = e.target.checked;
       save();
+      ctRefreshLast();
       toast(e.target.checked ? '명함 자동 반영을 켰습니다.' : '명함 자동 반영을 껐습니다.');
     } else if (e.target.id === 'ctSweep') {
       ctAutoCfg().sweepDownloads = e.target.checked;
@@ -3794,11 +3850,28 @@ function bindContactsTab() {
       toast(e.target.checked ? '반영 후 최신 3개만 남기고 정리합니다.' : '오래된 파일 정리를 껐습니다.');
     }
   });
+  // 최근 기록 목록: 바깥을 누르거나 Esc로 닫기
+  const closeHist = () => {
+    if (!CT.hist) return;
+    CT.hist = false;
+    ctRefreshLast();
+  };
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#ctLast')) closeHist();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeHist();
+  });
   v.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-cthist]')) {
+      e.stopPropagation(); // 다시 그리면 누른 버튼이 사라져 바깥 클릭으로 오인됨
+      CT.hist = !CT.hist;
+      return ctRefreshLast();
+    }
     if (e.target.closest('[data-ctimport]')) return importContacts();
     if (e.target.closest('[data-ctnow]')) {
       toast('폴더에서 최신 명함 파일을 확인 중…');
-      const res = await autoImportContacts({ force: true });
+      const res = await ctRun({ force: true, auto: false });
       const mv = res.swept ? `다운로드에서 ${res.swept}개 이동 · ` : '';
       const cl = res.cleaned ? ` · 오래된 ${res.cleaned}개 삭제` : '';
       if (!res.ok) return toast(mv + (res.msg || '반영하지 못했습니다.'));
