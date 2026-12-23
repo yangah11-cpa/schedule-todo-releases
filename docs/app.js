@@ -690,7 +690,7 @@ function renderCal() {
   html += '</div></div>';
   const sp = D.parts(S.sel || today);
   html += `<form class="quick" id="quickEvForm"><label for="quickEv" class="sr">새 일정</label>
-      <input id="quickEv" enterkeyhint="done" autocomplete="off" placeholder="${sp.m}/${sp.d} 일정 입력 (예: 3시 세운철강 미팅)"></form>`;
+      <input id="quickEv" enterkeyhint="done" autocomplete="off" placeholder="${sp.m}/${sp.d} 일정 입력 (예: 3시 가나철강 미팅)"></form>`;
   v.innerHTML = html;
 }
 
@@ -2267,7 +2267,7 @@ async function syncKw(write = false) {
 }
 /** 직접 저장한 일정·할 일 제목에서 핵심 단어 배우기 (회사 이름 제외) */
 function learnWords(title) {
-  // "세운철강 중간감사"처럼 '회사 + 업무' 형태의 첫 단어는 회사 이름으로 보고 배우지 않음
+  // "가나철강 중간감사"처럼 '회사 + 업무' 형태의 첫 단어는 회사 이름으로 보고 배우지 않음
   const ex = new Set(
     [...Object.keys(S.hist), ...S.events.map((e) => e.title || '')]
       .map((k) => stripCorp(k).split(' '))

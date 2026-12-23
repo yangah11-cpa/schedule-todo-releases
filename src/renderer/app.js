@@ -5934,7 +5934,7 @@ async function syncKw(write = false) {
 function companyNames() {
   const out = new Set();
   for (const e of S.data.events || []) {
-    // "세운철강 중간감사"처럼 '회사 + 업무' 형태일 때만 첫 단어를 회사로 봄
+    // "가나철강 중간감사"처럼 '회사 + 업무' 형태일 때만 첫 단어를 회사로 봄
     const [w, ...rest] = String(e.title || '').replace(/^(\(주\)|㈜|주식회사)\s*/, '').split(/\s+/);
     if (w && /감사|실사|검토|평가|자문|실무|결산|컨설팅|용역/.test(rest.join(' '))) out.add(w);
   }
