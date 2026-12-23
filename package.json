@@ -1,10 +1,10 @@
 {
   "name": "schedule-todo",
   "productName": "일정할일",
-  "version": "1.0.112",
+  "version": "1.0.113",
   "description": "일정 & 할일 — 구글 캘린더 연동, 음력 반복, 반복·하위 할 일",
   "main": "src/boot.js",
-  "author": "양하승",
+  "author": "ScheduleTodo",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
@@ -20,7 +20,7 @@
   "build": {
     "appId": "com.yangah.scheduletodo",
     "productName": "일정할일",
-    "copyright": "양하승",
+    "copyright": "ScheduleTodo",
     "directories": {
       "output": "dist",
       "buildResources": "build"

@@ -27,7 +27,7 @@ const DEFAULT_SETTINGS = {
   defaultCalendar: null,
   pendingDeletes: [],
   pendingTaskDeletes: [],
-  teamMe: '양하승',
+  teamMe: '',
   tasksSync: true,
   phoneEvents: false,
   lastAlarmCheck: null,
@@ -3696,7 +3696,7 @@ function mergeContacts(parsed) {
 // 자동 반영 설정
 const CT_HOURS = [14, 17]; // 매주 월 오후 2시·5시
 const ctAutoCfg = () => {
-  const c = ((S.data.settings ||= {}).contactsAuto ||= { on: true, folder: 'C:\\Users\\yanga\\OneDrive\\문서\\명함', weekday: 1, hours: CT_HOURS.slice(), lastRun: 0, lastFile: '', lastMtime: 0 });
+  const c = ((S.data.settings ||= {}).contactsAuto ||= { on: true, folder: '', weekday: 1, hours: CT_HOURS.slice(), lastRun: 0, lastFile: '', lastMtime: 0 });
   if (!c.schedV3) {
     c.weekday = 1; // 월요일
     c.hours = CT_HOURS.slice(); // 오후 2시·5시
@@ -3724,30 +3724,33 @@ const ctLastDue = (weekday, hours, now = new Date()) => {
 async function autoImportContacts({ force } = {}) {
   const c = ctAutoCfg();
   if (!c.folder) return { ok: false, msg: '폴더가 지정되지 않았습니다.' };
-  // 다운로드 폴더에서 명함 파일을 명함 폴더로 이동(원본 삭제)
+  const folder = c.folder;
+  const downloadsFolder = c.downloadsFolder || '';
+  // 반영 도중 폴더 선택이 바뀌어도 처음 확인한 폴더에서만 작업
   let swept = 0;
   if (c.sweepDownloads !== false) {
     try {
-      const sr = await window.api.contacts.sweep(c.downloadsFolder || '', c.folder);
-      if (sr?.ok && sr.data?.moved) swept = sr.data.moved.length;
-    } catch {}
+      const sr = await window.api.contacts.sweep(downloadsFolder, folder);
+      if (!sr?.ok) return { ok: false, msg: sr?.error || '명함 이동을 확인하지 못해 반영과 정리를 중단했습니다.' };
+      swept = sr.data.moved.length;
+    } catch (e) {
+      return { ok: false, msg: e.message || '명함 이동 실패 · 반영과 정리를 중단했습니다.' };
+    }
   }
   let r;
   try {
-    r = await window.api.contacts.newest(c.folder);
+    r = await window.api.contacts.newest(folder);
   } catch (e) {
     return { ok: false, msg: e.message || String(e) };
   }
   if (!r || !r.ok) return { ok: false, msg: r?.error || '폴더를 읽지 못했습니다.' };
+  if (c.folder !== folder) return { ok: false, msg: '명함 폴더가 변경되어 반영을 중단했습니다.' };
   const d = r.data;
   const cleanup = async () => {
     if (c.cleanup === false) return 0;
-    try {
-      const cr = await window.api.contacts.cleanup(c.folder, 3); // 최신 3개만 남김
-      return (cr?.ok && cr.data?.deleted?.length) || 0;
-    } catch {
-      return 0;
-    }
+    const cr = await window.api.contacts.cleanup(folder, 3, downloadsFolder);
+    if (!cr?.ok) throw new Error('명함 정리 중단 · ' + (cr?.error || '폴더를 확인하세요.'));
+    return cr.data.deleted.length;
   };
   if (!d) return { ok: false, msg: '폴더에 엑셀 파일이 없습니다.', swept };
   if (d.noFolder) return { ok: false, msg: '폴더를 찾을 수 없습니다: ' + c.folder, swept };
@@ -4414,6 +4417,25 @@ const memoFileIcon = (n) => (/\.pdf$/i.test(n) ? '📕' : /\.(xlsx?|xlsm|csv)$/i
 const memoSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(b / 1024))}KB`);
 const memoAttHtml = (a) => `<span class="matt" contenteditable="false" data-matt="${h(a.key)}" title="두 번 눌러 열기 · 오른쪽 클릭 메뉴">${memoFileIcon(a.name)} ${h(a.name)} · ${memoSize(a.size)}</span>&nbsp;`;
 const memoAttKeys = (html) => [...String(html || '').matchAll(/data-matt="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+// 실제 편집·삭제로 사라진 파일만 다음 정상 시작 때 재확인한다.
+// 공유된 그림, 복제된 글상자, 백업에서 쓰는 파일은 메인에서 한 번 더 보호한다.
+function queueMemoCleanup(notes, remaining = '') {
+  const M = memoData();
+  const pending = Array.isArray(M.pendingCleanup) ? M.pendingCleanup : [];
+  const seen = new Set(pending.map((x) => x?.id));
+  const add = (id, ext) => {
+    if (!id || seen.has(id) || remaining.includes(id)) return;
+    seen.add(id);
+    pending.push({ id, ext, at: Date.now() });
+  };
+  for (const note of notes) {
+    const html = [note.html, ...(note.boxes || []).map((b) => b.html)].join(' ');
+    for (const name of memoImgNames(html)) add(name.split('.')[0], name.slice(name.lastIndexOf('.')));
+    for (const key of memoAttKeys(html)) add(key.split('/')[0], '');
+  }
+  if (pending.length) M.pendingCleanup = pending;
+}
+
 async function memoAttachFiles(files) {
   const out = [];
   for (const f of files) {
@@ -4577,6 +4599,7 @@ function memoFlush() {
   const html = boxes.map((b) => b.html).filter(Boolean).join('<div></div>');
   const t = title.value.trim();
   if (JSON.stringify(n.boxes || []) === JSON.stringify(boxes) && n.title === t) return;
+  if (n.html !== html) queueMemoCleanup([n], html);
   n.boxes = boxes;
   n.html = html;
   n.title = t;
@@ -4639,7 +4662,7 @@ async function memoCoMenu(c) {
   } else if (act === 'del') {
     if (n && (await choose('회사 삭제', `${c.name}의 노트 ${n}개도 함께 지워집니다. 되돌릴 수 없습니다.`, [{ label: '삭제', value: true, cls: 'danger' }])) !== true) return;
     M.cos = M.cos.filter((x) => x.id !== c.id);
-    window.api.memo.imgDel(M.notes.filter((x) => x.coId === c.id).flatMap((x) => memoImgNames(x.html)));
+    queueMemoCleanup(M.notes.filter((x) => x.coId === c.id));
     M.notes = M.notes.filter((x) => x.coId !== c.id);
   } else return;
   save();
@@ -4724,8 +4747,7 @@ function bindMemoTab() {
         const list = memoNotesOf(note.coId);
         const i = list.indexOf(note);
         M.notes = M.notes.filter((x) => x.id !== note.id);
-        window.api.memo.imgDel(memoImgNames(note.html));
-        window.api.memo.fileGc(M.notes.flatMap((x) => memoAttKeys(x.html))); // 남은 노트에 없는 첨부파일 정리 (하루 지난 것만)
+        queueMemoCleanup([note]);
         M.sel.note = (list[i + 1] || list[i - 1])?.id || null; // 바로 아래 노트로
         save();
         renderMemoTab();
@@ -5418,6 +5440,7 @@ function move(dir) {
 /* ───────────── 시작 ───────────── */
 async function init() {
   const d = await window.api.load();
+  if (!d) return; // 시작 실패 시 메인에서 경고 후 종료. 동기화·저장·정리 금지
   d.events ||= [];
   d.todos ||= [];
   if (!d.history) {
@@ -5477,9 +5500,6 @@ async function init() {
   window.api.memo.imgBase().then((r) => {
     if (r.ok) memoImgBase = r.data;
     if (!$('#memoView').hidden) renderMemoTab();
-    // 어느 노트에도 없는 그림 파일 정리
-    window.api.memo.imgGc((S.data.memo?.notes || []).flatMap((n) => memoImgNames(n.html)));
-    window.api.memo.fileGc((S.data.memo?.notes || []).flatMap((n) => memoAttKeys(n.html)));
   });
   document.getElementById('aiMeter')?.addEventListener('click', () => openSettings('ai'));
   setTimeout(() => renderAiMeter(), 1500);

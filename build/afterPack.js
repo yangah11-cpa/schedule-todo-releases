@@ -33,8 +33,8 @@ exports.default = async function afterPack(ctx) {
     {
       FileDescription: '일정 & 할일',
       ProductName: '일정 & 할일',
-      CompanyName: '양하승',
-      LegalCopyright: '양하승',
+      CompanyName: 'ScheduleTodo',
+      LegalCopyright: 'ScheduleTodo',
       OriginalFilename: `${exeName}.exe`,
       FileVersion: version,
       ProductVersion: version,

@@ -98,10 +98,30 @@ function writeJsonAtomic(file, obj) {
   fs.renameSync(tmp, file);
 }
 
+const storage = require('./storageSafety');
+let dataReady = false;
 function loadData() {
-  let d = readJson(dataFile, null);
-  if (!d) d = readJson(dataFile.replace(/\.json$/, '.bak.json'), null);
-  return d || { version: 1, events: [], todos: [], settings: {} };
+  dataReady = false;
+  try {
+    const result = storage.loadData(dataFile);
+    if (result.restored) {
+      showWindow();
+      dialog.showMessageBoxSync(win, {
+        type: 'warning', title: '직전 백업 복구',
+        message: '원본을 불러올 수 없어 직전 백업으로 복구했습니다.',
+        detail: '최근 변경 내역을 확인하세요. 이번 시작에서는 메모 그림과 첨부를 정리하지 않았습니다.',
+      });
+    }
+    // 기존 설정은 유지하고, 최초 실행 시에만 현재 Windows 사용자의 기본 경로를 사용한다.
+    const settings = (result.data.settings ||= {});
+    settings.contactsAuto ||= { on: true, folder: path.join(require('os').homedir(), 'OneDrive', '문서', '명함') };
+    dataReady = true;
+    return result.data;
+  } catch {
+    dialog.showErrorBox('일정 & 할일 · 자료 보호', '저장 자료를 안전하게 열 수 없어 자동 저장과 정리를 중단합니다.\n프로그램을 종료한 뒤 아래 폴더 전체를 복사하고 data.json과 data.bak.json을 확인하세요.\n' + dataDir);
+    app.quit();
+    return null;
+  }
 }
 
 function createWindow() {
@@ -191,6 +211,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle('data:load', () => loadData());
   ipcMain.handle('data:save', (_e, d) => {
+    if (!dataReady || !storage.validData(d)) throw new Error('자료를 확인할 수 없어 저장을 중단했습니다.');
     writeJsonAtomic(dataFile, d);
     return true;
   });
@@ -212,7 +233,7 @@ app.whenReady().then(() => {
     });
     if (r.canceled || !r.filePaths[0]) return null;
     const d = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
-    if (!Array.isArray(d.events) || !Array.isArray(d.todos)) throw new Error('이 프로그램의 백업 파일이 아닙니다.');
+    if (!storage.validData(d)) throw new Error('이 프로그램의 백업 파일이 아닙니다.');
     return d;
   });
   ipcMain.handle('app:openExternal', (_e, url) => {
@@ -280,68 +301,8 @@ app.whenReady().then(() => {
       return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
     })
   );
-  // 다운로드 폴더에서 리멤버 명함 파일(개인명함첩_* / 리멤버_명함_*)을 명함 폴더로 이동(원본 삭제)
-  ipcMain.handle(
-    'contacts:sweep',
-    wrap((fromDir, toDir) => {
-      const from = fromDir || path.join(require('os').homedir(), 'Downloads');
-      if (!toDir || !fs.existsSync(from) || !fs.existsSync(toDir)) return { moved: [], from };
-      const re = /(개인명함첩|리멤버).*\.(xlsx|xlsm|xls|csv)$/i;
-      const moved = [];
-      for (const f of fs.readdirSync(from)) {
-        if (f.startsWith('~$') || !re.test(f)) continue;
-        const src = path.join(from, f);
-        try {
-          if (!fs.statSync(src).isFile()) continue;
-        } catch {
-          continue;
-        }
-        const dest = path.join(toDir, f);
-        try {
-          if (fs.existsSync(dest)) fs.rmSync(dest, { force: true });
-          try {
-            fs.renameSync(src, dest);
-          } catch (e) {
-            if (e.code === 'EXDEV') {
-              fs.copyFileSync(src, dest);
-              fs.rmSync(src, { force: true });
-            } else throw e;
-          }
-          moved.push(f);
-        } catch {}
-      }
-      return { moved, from };
-    })
-  );
-  // 명함 폴더에서 리멤버 명함 파일을 최신 keep개만 남기고 삭제
-  ipcMain.handle(
-    'contacts:cleanup',
-    wrap((folder, keep) => {
-      if (!folder || !fs.existsSync(folder)) return { deleted: [] };
-      const k = Math.max(1, keep || 3);
-      const re = /(개인명함첩|리멤버).*\.(xlsx|xlsm|xls|csv)$/i;
-      const files = fs
-        .readdirSync(folder)
-        .filter((f) => !f.startsWith('~$') && re.test(f))
-        .map((f) => {
-          try {
-            return { f, m: fs.statSync(path.join(folder, f)).mtimeMs };
-          } catch {
-            return null;
-          }
-        })
-        .filter(Boolean)
-        .sort((a, b) => b.m - a.m);
-      const deleted = [];
-      for (const { f } of files.slice(k)) {
-        try {
-          fs.rmSync(path.join(folder, f), { force: true });
-          deleted.push(f);
-        } catch {}
-      }
-      return { deleted };
-    })
-  );
+  ipcMain.handle('contacts:sweep', wrap(storage.sweepCards));
+  ipcMain.handle('contacts:cleanup', wrap(storage.cleanupCards));
   ipcMain.handle('g:setClient', wrap((id, secret) => google.setClient(id, secret)));
   ipcMain.handle(
     'g:connect',
@@ -398,21 +359,6 @@ app.whenReady().then(() => {
       const file = path.join(memoImgDir(), name);
       fs.writeFileSync(file, Buffer.from(m[2], 'base64'));
       return { name, url: require('url').pathToFileURL(file).href };
-    })
-  );
-  // 어느 노트에도 없는 그림 파일 정리 (하루 지난 것만)
-  ipcMain.handle(
-    'memo:imgGc',
-    wrap((keep) => {
-      const k = new Set(keep || []);
-      const d = memoImgDir();
-      let n = 0;
-      for (const f of fs.readdirSync(d))
-        if (!k.has(f) && Date.now() - fs.statSync(path.join(d, f)).mtimeMs > 86400000) {
-          fs.rmSync(path.join(d, f), { force: true });
-          n++;
-        }
-      return n;
     })
   );
   // 메모 첨부파일: 프로그램 폴더(memo-files/<id>/<원래 이름>)에 복사해 둠
@@ -473,33 +419,10 @@ app.whenReady().then(() => {
       return r.filePath;
     })
   );
-  ipcMain.handle(
-    'memo:fileGc',
-    wrap((keep) => {
-      const k = new Set((keep || []).map((x) => String(x).split('/')[0]));
-      const d = memoFileDir();
-      let n = 0;
-      for (const id of fs.readdirSync(d)) {
-        const p = path.join(d, id);
-        if (!k.has(id) && Date.now() - fs.statSync(p).mtimeMs > 86400000) {
-          fs.rmSync(p, { recursive: true, force: true });
-          n++;
-        }
-      }
-      return n;
-    })
-  );
   // 붙여넣기 메뉴용 클립보드 (서식 있는 글 / 글자만)
   ipcMain.handle('clip:read', () => ({ html: clipboard.readHTML(), text: clipboard.readText() }));
   ipcMain.handle('clip:writeText', (_e, t) => clipboard.writeText(String(t || '')));
   ipcMain.handle('memo:imgBase', wrap(() => require('url').pathToFileURL(memoImgDir()).href + '/'));
-  ipcMain.handle(
-    'memo:imgDel',
-    wrap((names) => {
-      for (const n of names || []) if (/^[\w-]+\.\w+$/.test(n)) fs.rm(path.join(memoImgDir(), n), { force: true }, () => {});
-      return true;
-    })
-  );
   ipcMain.handle(
     'audit:export',
     wrap(async (spec, defName) => {
