@@ -26,7 +26,7 @@ export function sentences(body) {
       s = s.trim();
       if (s.length < 4) continue;
       if (GREET.test(s) || SELF.test(s)) continue;
-      if (/^.{1,25}(?:님|귀하|께|님께|teams?)\s*[,.:]?$/i.test(s)) continue; // "양하승 회계사님," 같은 받는 사람 호칭
+      if (/^.{1,25}(?:님|귀하|께|님께|teams?)\s*[,.:]?$/i.test(s)) continue; // "홍길동 회계사님," 같은 받는 사람 호칭
       if (s.length < 25 && /수고\s*(?:많으|하십|하세)|감사합니다|고맙습니다|잘\s*부탁/.test(s)) continue;
       out.push(s.length > 160 ? `${s.slice(0, 160)}…` : s);
     }
