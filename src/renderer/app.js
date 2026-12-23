@@ -4,7 +4,7 @@ import { expandEvent, nextOccurrence, firstOnOrAfter, describeRule, parseQuickAd
 import { getHolidays } from './lib/holidays.js';
 import { ctWhen, ctNextDue, ctLogEntry, ctPushLog, ctResultText, ctExtraText } from './lib/ctrun.js';
 import { packContacts, hashText, CT_PHONE_FILE } from './lib/ctphone.js';
-import { solarPayload, lunarTargets, lunarPayload, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
+import { solarPayload, lunarTargets, lunarPayload, insertLunarOnce, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
 import { parseTeamWorkbook, myEngagements, teamOn, sameClient } from './lib/team.js';
 import { detectSheet as detectAuditSheet, computeRow as computeAuditRow, searchContracts as searchAuditContracts, DEFAULT_PROCS as AUDIT_PROCS, parseClipboardTable, mergePartner } from './lib/audit.js';
 import { summarize, companyOf, domainOf, CAT_LABEL } from './lib/mailsum.js';
@@ -696,7 +696,88 @@ async function upsertRemote(calId, id, payload) {
   return gcall('insert', calId, payload);
 }
 
+// 편집 저장과 자동 동기화가 겹쳐도 한 음력 일정은 순서대로 처리한다.
+const lunarJobs = new Map();
 async function pushEvent(ev) {
+  if (ev.calType !== 'lunar') return sendEvent(ev);
+  const previous = lunarJobs.get(ev.id);
+  const job = (async () => {
+    if (previous) await previous;
+    if (S.data.events.includes(ev)) await sendEvent(ev);
+  })();
+  lunarJobs.set(ev.id, job);
+  try {
+    await job;
+  } finally {
+    if (lunarJobs.get(ev.id) === job) lunarJobs.delete(ev.id);
+  }
+}
+
+async function pushLunar(ev) {
+  const cal = ev.calendarId;
+  const targets = lunarTargets(ev, settings().lunarYears, D.parts(D.today()).y);
+  const want = new Set(targets.map((t) => String(t.year)));
+  ev.sync = 'pending';
+  ev.google ||= { calendarId: cal };
+  const inst = (ev.google.instances ||= {});
+  const reserved = (ev.google.reserved ||= {});
+  const current = () => S.data.events.includes(ev);
+  if (targets.some((t) => !inst[t.year]) || Object.keys(reserved).length) {
+    const found = await gcall('lunar', cal, ev.id);
+    if (!current()) return;
+    const matches = { ...inst };
+    for (const { year, id } of found) {
+      if (!want.has(year) && reserved[year] !== id) continue;
+      if (matches[year] && matches[year] !== id)
+        throw new Error(year + '년 음력 일정이 여러 개입니다. Google 캘린더에서 확인하세요.');
+      matches[year] = id;
+    }
+    Object.assign(inst, matches);
+    for (const year of Object.keys(reserved)) if (inst[year] || !want.has(year)) delete reserved[year];
+    for (const { year } of targets) if (!inst[year]) reserved[year] ||= uid().replace(/-/g, '');
+    // Google이 저장한 직후 앱이 종료되어도 동일 번호로 이어서 등록한다.
+    await window.api.save(S.data);
+  }
+  for (const [year, id] of Object.entries(inst)) {
+    if (!current()) return;
+    if (!want.has(year)) {
+      await deleteRemote(cal, [id]);
+      delete inst[year];
+    }
+  }
+  const api = {
+    insert: (body) => gcall('insert', cal, body),
+    get: (id) => gcall('get', cal, id),
+    patch: (id, body) => gcall('patch', cal, id, body),
+  };
+  for (const { year, date } of targets) {
+    if (!current()) return;
+    const payload = lunarPayload(ev, year, date);
+    if (inst[year]) {
+      try {
+        await api.patch(inst[year], payload);
+        continue;
+      } catch (err) {
+        if (err.status !== 404 && err.status !== 410) throw err;
+        if (!current()) return;
+        delete inst[year];
+        reserved[year] = uid().replace(/-/g, '');
+        await window.api.save(S.data);
+        if (!current()) return;
+      }
+    }
+    const id = reserved[year];
+    await insertLunarOnce(id, payload, api);
+    inst[year] = id;
+    delete reserved[year];
+    if (!current() && !S.data.events.some((x) => x.id === ev.id && x.calendarId === cal && x.calType === 'lunar'))
+      await deleteRemote(cal, [id]);
+    save();
+  }
+  if (!Object.keys(reserved).length) delete ev.google.reserved;
+}
+
+async function sendEvent(ev) {
   if (ev.calendarId === 'local') return;
   if (!S.g.connected) {
     ev.sync = 'pending';
@@ -704,20 +785,7 @@ async function pushEvent(ev) {
   }
   try {
     if (ev.calType === 'lunar') {
-      const targets = lunarTargets(ev, settings().lunarYears, D.parts(D.today()).y);
-      const inst = { ...(ev.google?.instances || {}) };
-      const want = new Set(targets.map((t) => String(t.year)));
-      for (const [yr, id] of Object.entries(inst)) {
-        if (!want.has(yr)) {
-          await deleteRemote(ev.calendarId, [id]);
-          delete inst[yr];
-        }
-      }
-      for (const t of targets) {
-        const r = await upsertRemote(ev.calendarId, inst[t.year], lunarPayload(ev, t.year, t.date));
-        inst[t.year] = r.id;
-      }
-      ev.google = { calendarId: ev.calendarId, instances: inst };
+      await pushLunar(ev);
     } else {
       const r = await upsertRemote(ev.calendarId, ev.google?.id, solarPayload(ev));
       ev.google = { calendarId: ev.calendarId, id: r.id };

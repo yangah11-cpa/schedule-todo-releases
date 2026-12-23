@@ -5,7 +5,7 @@ import * as D from './lib/dates.js';
 import { solarToLunar, lunarToSolar, LUNAR_MAX_YEAR } from './lib/lunar.js';
 import { getHolidays } from './lib/holidays.js';
 import { parseQuickAdd } from './lib/recur.js';
-import { solarPayload, lunarTargets, lunarPayload, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
+import { solarPayload, lunarTargets, lunarPayload, insertLunarOnce, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
 import { parseShared, mailCandidates, mailFp, setKeywords, extractWords, scoreWords, mergeKeywords, keywordsOf, BASE_KEYS, highlightHtml, cleanSubject } from './lib/mailparse.js';
 import { gmailClient, GMAIL_SCOPE, GMAIL } from './lib/gmail.js';
 import { unpackContacts, searchContacts, parseQuery, telHref } from './lib/ctsearch.js';
@@ -1128,6 +1128,7 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
     if (!f.endTime) f.endTime = autoEnd(f.startTime);
     if (preset.place) auto.placeTouched = true;
   }
+  let saving = false;
   const readonly = e && !e.writable;
   const recurring = e && (e.recurringEventId || e.lunarSeries);
   const sel = (opts, v) => opts.map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${h(t)}</option>`).join('');
@@ -1375,12 +1376,13 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
       }
       return;
     }
-    if (!ev.target.closest('[data-save]')) return;
+    if (saving || !ev.target.closest('[data-save]')) return;
     if (readonly) return close();
     if ($('#e-people', body)?.value.trim()) addPerson();
     if (!f.title.trim()) return toast('제목을 입력하세요.');
     const btn = ev.target.closest('[data-save]');
     btn.disabled = true;
+    saving = true;
     try {
       if (e) await updateEvent(e, f);
       else {
@@ -1400,6 +1402,7 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
       render();
     } catch (er) {
       btn.disabled = false;
+      saving = false;
       toast(`저장 실패: ${er.message}`);
     }
   });
@@ -1407,7 +1410,7 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
 
 async function createEvent(f) {
   const ev = {
-    id: `m-${uid()}`,
+    id: f.calType === 'lunar' ? (f.lunarId ||= `m-${uid()}`) : `m-${uid()}`,
     title: f.title.trim(),
     memo: f.memo,
     place: f.place.trim(),
@@ -1420,14 +1423,26 @@ async function createEvent(f) {
   };
   const path = `/calendars/${encodeURIComponent(f.calendarId)}/events?sendUpdates=none`;
   if (f.calType === 'lunar') {
+    // 같은 편집창의 재시도만 같은 일정으로 본다. 별도 작성한 동명 일정은 유지한다.
+    const base = path.split('?')[0] + '/';
+    const api = {
+      insert: (body) => cal(path, { method: 'POST', body }),
+      get: (id) => cal(base + id),
+      patch: (id, body) => cal(base + id + '?sendUpdates=none', { method: 'PATCH', body }),
+    };
     const y0 = D.parts(D.today()).y;
     const r0 = lunarToSolar(y0, f.lMonth, f.lDay, f.leap);
     Object.assign(ev, { calType: 'lunar', repeat: f.repeat, lunar: { month: f.lMonth, day: f.lDay, leap: f.leap, baseYear: y0 }, date: r0?.date, endDate: r0?.date });
-    const targets = lunarTargets(ev, LUNAR_YEARS, y0 + 1).filter((t) => t.year >= y0);
+    const targets = lunarTargets(ev, LUNAR_YEARS, y0);
+    const saved = (f.lunarSaved ||= new Map());
     for (const t of targets) {
       const p = lunarPayload(ev, t.year, t.date);
       p.extendedProperties.private.stLunar = `${f.lMonth}/${f.lDay}/${f.leap ? 1 : 0}`;
-      await cal(path, { method: 'POST', body: p });
+      const id = ev.id.replace(/-/g, '') + t.year;
+      const fingerprint = JSON.stringify([path, p]);
+      if (saved.get(id) === fingerprint) continue;
+      await insertLunarOnce(id, p, api);
+      saved.set(id, fingerprint);
     }
     return;
   }

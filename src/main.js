@@ -318,6 +318,7 @@ app.whenReady().then(() => {
   ipcMain.handle('g:disconnect', wrap(() => google.disconnect()));
   ipcMain.handle('g:calendars', wrap(() => google.listCalendars()));
   ipcMain.handle('g:events', wrap((cal, a, b) => google.listEvents(cal, a, b)));
+  ipcMain.handle('g:lunar', wrap((cal, appId) => google.listLunar(cal, appId)));
   ipcMain.handle('g:get', wrap((cal, id) => google.getEvent(cal, id)));
   ipcMain.handle('g:insert', wrap((cal, ev) => google.insertEvent(cal, ev)));
   ipcMain.handle('g:patch', wrap((cal, id, ev) => google.patchEvent(cal, id, ev)));
@@ -661,7 +662,7 @@ function setupAutoUpdate() {
     return true;
   });
   setTimeout(check, 8000);
-  setInterval(check, 4 * 3600 * 1000);
+  setInterval(check, 2 * 3600 * 1000);
 }
 
 app.on('window-all-closed', () => {
