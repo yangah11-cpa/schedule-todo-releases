@@ -182,7 +182,8 @@ async function summarize(o) {
   const body = (o.mask ? mask : String)(String(o.body || '').slice(0, 12000));
   const hash = crypto.createHash('sha1').update(`${o.mask ? 'm' : ''}|${o.kind}|${o.at}|${o.subject || ''}|${body}`).digest('hex').slice(0, 16);
   const c = getCache();
-  if (c[o.id]?.h === hash) return { ok: true, cached: true, sum: c[o.id].s };
+  // 첨부 전송을 끈 뒤 본문만으로 해시가 달라져도 이미 요약한 Outlook 메일은 다시 보내지 않는다.
+  if (c[o.id]?.h === hash || (o.kind === 'mail' && o.reuseSavedMail && c[o.id]?.s)) return { ok: true, cached: true, sum: c[o.id].s };
   if (o.cachedOnly) return { ok: true, sum: null };
   const key = getKey();
   if (!key) return { ok: false, code: 'noKey', error: `API 키가 없습니다. keys.env에 ANTHROPIC_API_KEY=sk-ant-… 줄을 추가하세요. (${keysEnvPath()})` };

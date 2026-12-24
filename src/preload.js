@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('api', {
     disconnect: call('g:disconnect'),
     calendars: call('g:calendars'),
     events: call('g:events'),
+    lunar: call('g:lunar'),
     get: call('g:get'),
     insert: call('g:insert'),
     patch: call('g:patch'),

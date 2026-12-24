@@ -5,8 +5,8 @@ import * as D from './lib/dates.js';
 import { solarToLunar, lunarToSolar, LUNAR_MAX_YEAR } from './lib/lunar.js';
 import { getHolidays } from './lib/holidays.js';
 import { parseQuickAdd } from './lib/recur.js';
-import { solarPayload, lunarTargets, lunarPayload, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
-import { parseShared, mailCandidates, mailFp, setKeywords, extractWords, scoreWords, mergeKeywords, keywordsOf, BASE_KEYS, highlightHtml, cleanSubject } from './lib/mailparse.js';
+import { solarPayload, lunarTargets, lunarPayload, insertLunarOnce, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
+import { parseShared, cleanSubject } from './lib/mailparse.js';
 import { gmailClient, GMAIL_SCOPE, GMAIL } from './lib/gmail.js';
 import { unpackContacts, searchContacts, parseQuery, telHref } from './lib/ctsearch.js';
 
@@ -33,6 +33,18 @@ const store = {
     }
   },
 };
+// 없어진 기능의 휴대폰 기록만 지운다. 일정·할 일·연락처·팀 일정과 클라우드 원본은 건드리지 않는다.
+function clearRetiredPhoneData() {
+  for (const key of ['st.mailsum', 'st.maildone', 'st.gm.cands', 'st.gm.seen', 'st.gm.done', 'st.hist', 'st.kw', 'st.sharing']) {
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // 저장소가 차단된 경우 다음 실행 때 다시 시도한다.
+    }
+  }
+}
+clearRetiredPhoneData();
+
 /** 클립보드 복사 (구형 브라우저는 임시 입력칸으로) */
 async function copyText(text, done) {
   if (!text) return toast('복사할 장소가 없습니다.');
@@ -130,8 +142,6 @@ const LUNAR_YEARS = 10;
 
 const S = {
   tab: { '#todo': 'todo', '#team': 'team', '#contacts': 'contacts' }[location.hash] || 'cal',
-  mailSum: store.get('st.mailsum', null),
-  mailDone: store.get('st.maildone', {}),
   cursor: D.today(),
   sel: D.today(),
   calendars: store.get('st.calendars', []),
@@ -141,7 +151,6 @@ const S = {
   todoFilter: 'all',
   showDone: false,
   loading: false,
-  hist: store.get('st.hist', {}),
   team: store.get('st.team', null),
   contacts: store.get('st.contacts', null), // PC가 보낸 연락처 { modified, asOf, list }
   ctQ: '',
@@ -393,7 +402,6 @@ async function loadEvents() {
     /* 저장 공간 부족 */
   }
   S.range = { from: a, to: b };
-  learn();
 }
 
 async function loadTasks() {
@@ -501,8 +509,7 @@ async function refreshAll() {
   $('#btnRefresh').classList.add('spin');
   try {
     await loadCalendars();
-    await Promise.all([loadEvents(), loadTasks(), loadTeam(), loadContacts(), syncKw(), loadMailSum()]);
-    scanGmail(); // 기다리지 않음 (끝나면 후보 표시)
+    await Promise.all([loadEvents(), loadTasks(), loadTeam(), loadContacts()]);
   } catch (e) {
     if (e.code !== 'auth') toast(`불러오기 실패: ${e.message}`);
   } finally {
@@ -522,51 +529,6 @@ async function ensureMonthLoaded() {
     }
     render();
   }
-}
-
-/* ───────────── 장소·참여 인원 자동 채우기 (회사 이름·업무 기준) ───────────── */
-const normTitle = (t) => String(t || '').replace(/\s+/g, ' ').trim();
-const stripCorp = (t) => normTitle(t).replace(/^(\(주\)|㈜|주식회사|\(유\)|유한회사)\s*/, '').replace(/\s*(\(주\)|㈜|주식회사)(?=\s|$)/, '');
-const firstToken = (t) => stripCorp(t).split(' ')[0] || '';
-function learn() {
-  for (const e of S.events) {
-    if (e.holidayCal || (!e.place && !(e.people && e.people.length))) continue;
-    const k = normTitle(e.title);
-    const at = new Date(`${e.date}T12:00:00`).getTime();
-    if (!S.hist[k] || S.hist[k].at <= at) S.hist[k] = { place: e.place || '', people: e.people || [], at };
-  }
-  const keys = Object.keys(S.hist);
-  if (keys.length > 400) keys.sort((a, b) => S.hist[a].at - S.hist[b].at).slice(0, keys.length - 400).forEach((k) => delete S.hist[k]);
-  store.set('st.hist', S.hist);
-}
-function findSimilar(title) {
-  const key = normTitle(title);
-  if (key.length < 2) return null;
-  if (S.hist[key]) return { title: key, ...S.hist[key] };
-  const tok = firstToken(key);
-  const flat = stripCorp(key).replace(/\s/g, '');
-  let best = null;
-  let bestScore = -1;
-  for (const [t, v] of Object.entries(S.hist)) {
-    const c = firstToken(t);
-    const tflat = stripCorp(t).replace(/\s/g, '');
-    let company = null;
-    if (c.length >= 2 && (c === tok || flat.startsWith(c))) company = c;
-    else if (tok.length >= 2 && tflat.startsWith(tok)) company = tok;
-    if (!company) continue;
-    const work = flat.slice(company.length);
-    const pastWork = tflat.slice(company.length);
-    let score = 1;
-    if (work.length >= 2 && pastWork.length >= 2) {
-      if (work === pastWork) score = 3;
-      else if (work.includes(pastWork) || pastWork.includes(work)) score = 2;
-    }
-    if (score > bestScore || (score === bestScore && v.at > best.at)) {
-      best = { title: t, ...v };
-      bestScore = score;
-    }
-  }
-  return best;
 }
 
 /* ───────────── 화면: 일정 ───────────── */
@@ -942,104 +904,21 @@ function renderTodo() {
   v.innerHTML = html;
 }
 
-/* ───────────── 메일·문자·통화 요약 (PC가 드라이브 앱 전용 공간에 올린 것) ───────────── */
-async function loadMailSum() {
-  try {
-    const d = await driveRead('mail-summary.json');
-    if (d?.items) {
-      S.mailSum = { asOf: d.asOf, items: d.items, done: d.done || [] };
-      store.set('st.mailsum', S.mailSum);
-    }
-  } catch {
-    /* 오프라인·권한 없음 */
-  }
-}
-const mailOpen = () => (S.mailSum?.items || []).filter((x) => !S.mailDone[x.id]);
-function renderMailBadge() {
-  const b = $('#mailBadge');
-  if (!b) return;
-  const n = mailOpen().filter((x) => x.cat === 'request' || x.cat === 'due').length;
-  b.hidden = !n;
-  b.textContent = n > 99 ? '99+' : n;
-}
-async function markMailDone(id) {
-  S.mailDone[id] = Date.now();
-  for (const [k, t] of Object.entries(S.mailDone)) if (t < Date.now() - 60 * 864e5) delete S.mailDone[k];
-  store.set('st.maildone', S.mailDone);
-  render();
-  try {
-    // PC가 읽어 가서 PC에서도 완료 처리
-    const remote = (await driveRead('mail-done.json')) || {};
-    await driveWrite('mail-done.json', { ...remote, ...S.mailDone });
-  } catch {
-    /* 다음에 다시 */
-  }
-}
-const SRC_ICO = {
-  mail: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 7l8 6 8-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>',
-  sms: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4A2.5 2.5 0 0 1 4 13.5z" fill="currentColor"/></svg>',
-  call: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 3.5l2.6.4 1.4 4.1-1.9 1.6a12 12 0 0 0 5.7 5.7l1.6-1.9 4.1 1.4.4 2.6c-.2 1.5-1.6 2.6-3.1 2.5C10 19.4 4.6 14 4.1 6.6 4 5.1 5.1 3.7 6.6 3.5z" fill="currentColor"/></svg>',
-};
-const CAT_L = { request: '요청', due: '기한', info: '참고' };
-function renderMail() {
-  const v = $('#viewMail');
-  const items = mailOpen();
-  if (!S.mailSum) {
-    v.innerHTML = '<div class="empty">PC 프로그램의 메일·문자 요약이 아직 없습니다.<br>PC에서 구글 연동(드라이브 권한)이 켜져 있으면 자동으로 보내집니다.</div>';
-    return;
-  }
-  const day = (d) => {
-    const t = D.today();
-    if (d === t) return '오늘';
-    if (d === D.addDays(t, -1)) return '어제';
-    const [, m, dd] = d.split('-');
-    return `${+m}월 ${+dd}일`;
-  };
-  let html = `<div class="ms-head small">완료하지 않은 것 ${items.length}건 · PC 기준 ${h((S.mailSum.asOf || '').slice(5, 16).replace('-', '/').replace('T', ' '))}</div>`;
-  let last = '';
-  for (const x of items) {
-    const d = x.at.slice(0, 10);
-    if (d !== last) {
-      html += `<div class="grp">${day(d)}</div>`;
-      last = d;
-    }
-    const dues = (x.dues || [])
-      .map(
-        (u, i) => `<div class="ms-due"><span class="dt">${h(`${+u.date.slice(5, 7)}/${+u.date.slice(8)}`)}${u.start ? ` ${h(u.start)}` : ''}</span><span class="tx">${h(u.text || u.place || '')}</span>
-          <button type="button" class="btn sm" data-mtodo="${h(x.id)}" data-i="${i}">할 일로</button><button type="button" class="btn sm primary" data-mev="${h(x.id)}" data-i="${i}">일정으로</button></div>`
-      )
-      .join('');
-    html += `<article class="ms-card" data-src="${x.src}">
-      <div class="ms-r1"><i class="ms-ico">${SRC_ICO[x.src] || ''}</i><b>${h(x.from)}</b>${x.more ? `<span class="ms-more">+${x.more}</span>` : ''}${x.co ? `<span class="ms-co">${h(x.co)}</span>` : ''}<span class="ms-t">${h(x.at.slice(11, 16))}</span></div>
-      <div class="ms-title"><span class="ms-cat c-${x.cat}">${CAT_L[x.cat] || '참고'}</span>${h(x.title)}${x.ai ? '<span class="ms-ai">AI</span>' : ''}</div>
-      ${x.gist && x.gist !== x.title ? `<div class="ms-gist">${h(x.gist)}</div>` : ''}
-      ${x.req?.length ? `<ul class="ms-req">${x.req.map((r) => `<li>${h(r)}</li>`).join('')}</ul>` : ''}
-      ${dues}
-      <div class="ms-foot"><button type="button" class="btn sm" data-mdone="${h(x.id)}">✓ 완료</button></div>
-    </article>`;
-  }
-  if (!items.length) html += '<div class="empty">완료하지 않은 메일·문자·통화가 없습니다.</div>';
-  v.innerHTML = html;
-}
-
 function render() {
   $('#viewCal').hidden = S.tab !== 'cal';
   $('#viewTodo').hidden = S.tab !== 'todo';
-  $('#viewMail').hidden = S.tab !== 'mail';
   $('#viewTeam').hidden = S.tab !== 'team';
   $('#viewContacts').hidden = S.tab !== 'contacts';
-  renderMailBadge();
   $$('.tabbar button').forEach((b) => {
     const on = b.dataset.tab === S.tab;
     b.classList.toggle('on', on);
     b.setAttribute('aria-selected', on);
   });
-  $('#topTitle').textContent = { cal: '일정', todo: '할 일', mail: '메일·문자·통화', team: '팀 일정', contacts: '연락처' }[S.tab];
+  $('#topTitle').textContent = { cal: '일정', todo: '할 일', team: '팀 일정', contacts: '연락처' }[S.tab];
   if (S.tab === 'cal') renderCal();
   else if (S.tab === 'todo') renderTodo();
   else if (S.tab === 'team') renderTeam();
   else if (S.tab === 'contacts') renderContacts();
-  else renderMail();
 }
 
 /* ───────────── 시트(아래에서 올라오는 창) ───────────── */
@@ -1121,13 +1000,12 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
     alarm: e ? (e.alarm === null || e.alarm === undefined ? '' : String(e.alarm)) : '',
     calendarId: e?.calendarId || (writable.some((c) => c.id === defCal) ? defCal : writable.find((c) => c.primary)?.id || writable[0]?.id),
   };
-  const auto = { on: !e, placeTouched: false, peopleTouched: false, filledPlace: false, filledPeople: false, from: null };
   if (preset && !e) {
     Object.assign(f, preset);
     if (!f.startTime) f.startTime = '09:00';
     if (!f.endTime) f.endTime = autoEnd(f.startTime);
-    if (preset.place) auto.placeTouched = true;
   }
+  let saving = false;
   const readonly = e && !e.writable;
   const recurring = e && (e.recurringEventId || e.lunarSeries);
   const sel = (opts, v) => opts.map(([k, t]) => `<option value="${k}" ${String(v) === k ? 'selected' : ''}>${h(t)}</option>`).join('');
@@ -1165,11 +1043,6 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
               <div class="fld"><label class="lbl" for="e-date">시작일</label><input type="date" class="inp" id="e-date" value="${f.date}" ${readonly || recurring ? 'disabled' : ''}></div>
               <div class="fld"><label class="lbl" for="e-end">종료일</label><input type="date" class="inp" id="e-end" value="${f.endDate}" min="${f.date}" ${readonly || recurring ? 'disabled' : ''}></div>
             </div>`
-      }
-      ${
-        auto.from
-          ? `<div class="note">이전 일정 "${h(auto.from)}"을(를) 참고해 채웠습니다. <button type="button" class="linkbtn" data-autoclear style="padding:0">지우기</button></div>`
-          : ''
       }
       <div class="fld"><label class="lbl" for="e-place">장소</label><div class="inrow"><input class="inp" id="e-place" value="${h(f.place)}" placeholder="장소 또는 주소" ${readonly ? 'disabled' : ''}><button type="button" class="mini-btn copy" data-copyplace aria-label="장소 복사">복사</button></div></div>
       <div class="fld"><label class="lbl" for="e-people">참여 인원</label>
@@ -1217,35 +1090,11 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
   draw();
   if (!e) setTimeout(() => $('#e-title', body)?.focus(), 250);
 
-  let autoTimer;
-  const applyAuto = () => {
-    if (!auto.on) return;
-    const m = findSimilar(f.title);
-    if (auto.filledPlace && !auto.placeTouched) (f.place = ''), (auto.filledPlace = false);
-    if (auto.filledPeople && !auto.peopleTouched) (f.people = []), (auto.filledPeople = false);
-    auto.from = null;
-    if (m) {
-      if (!auto.placeTouched && !f.place && m.place) (f.place = m.place), (auto.filledPlace = true);
-      if (!auto.peopleTouched && !f.people.length && m.people?.length) (f.people = [...m.people]), (auto.filledPeople = true);
-      if (auto.filledPlace || auto.filledPeople) auto.from = m.title;
-    }
-    const t = $('#e-title', body);
-    const pos = t?.selectionStart;
-    const focused = document.activeElement === t;
-    draw();
-    if (focused) {
-      const nt = $('#e-title', body);
-      nt.focus();
-      nt.setSelectionRange(pos, pos);
-    }
-  };
   const addPerson = () => {
     const inp = $('#e-people', body);
     const names = (inp?.value || '').split(/[,，]/).map((x) => x.trim()).filter(Boolean);
     if (!names.length) return;
     f.people.push(...names.filter((n) => !f.people.includes(n)));
-    auto.peopleTouched = true;
-    auto.filledPeople = false;
     draw();
     $('#e-people', body)?.focus();
   };
@@ -1254,12 +1103,8 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
     const id = ev.target.id;
     if (id === 'e-title') {
       f.title = ev.target.value;
-      clearTimeout(autoTimer);
-      autoTimer = setTimeout(applyAuto, 400);
     } else if (id === 'e-place') {
       f.place = ev.target.value;
-      auto.placeTouched = true;
-      auto.filledPlace = false;
     } else if (id === 'e-memo') f.memo = ev.target.value;
     else if (id === 'e-st') {
       f.startTime = ev.target.value;
@@ -1333,14 +1178,6 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
     const rp = ev.target.closest('[data-rmp]');
     if (rp) {
       f.people.splice(+rp.dataset.rmp, 1);
-      auto.peopleTouched = true;
-      auto.filledPeople = false;
-      draw();
-    } else if (ev.target.closest('[data-autoclear]')) {
-      if (auto.filledPlace) f.place = '';
-      if (auto.filledPeople) f.people = [];
-      auto.on = false;
-      auto.from = null;
       draw();
     } else if (ev.target.closest('[data-ct]')) {
       f.calType = ev.target.closest('[data-ct]').dataset.ct;
@@ -1375,31 +1212,25 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
       }
       return;
     }
-    if (!ev.target.closest('[data-save]')) return;
+    if (saving || !ev.target.closest('[data-save]')) return;
     if (readonly) return close();
     if ($('#e-people', body)?.value.trim()) addPerson();
     if (!f.title.trim()) return toast('제목을 입력하세요.');
     const btn = ev.target.closest('[data-save]');
     btn.disabled = true;
+    saving = true;
     try {
       if (e) await updateEvent(e, f);
-      else {
-        await createEvent(f);
-        learnWords(f.title); // 직접 추가한 일정의 핵심 단어 배우기
-      }
+      else await createEvent(f);
       onSaved?.();
       store.set('st.defCal', f.calendarId);
-      const k = normTitle(f.title);
-      if (f.place || f.people.length) {
-        S.hist[k] = { place: f.place, people: f.people, at: Date.now() };
-        store.set('st.hist', S.hist);
-      }
       close();
       toast('저장했습니다.');
       await loadEvents();
       render();
     } catch (er) {
       btn.disabled = false;
+      saving = false;
       toast(`저장 실패: ${er.message}`);
     }
   });
@@ -1407,7 +1238,7 @@ function openEvent(e = null, date = S.sel, preset = null, onSaved = null) {
 
 async function createEvent(f) {
   const ev = {
-    id: `m-${uid()}`,
+    id: f.calType === 'lunar' ? (f.lunarId ||= `m-${uid()}`) : `m-${uid()}`,
     title: f.title.trim(),
     memo: f.memo,
     place: f.place.trim(),
@@ -1420,14 +1251,26 @@ async function createEvent(f) {
   };
   const path = `/calendars/${encodeURIComponent(f.calendarId)}/events?sendUpdates=none`;
   if (f.calType === 'lunar') {
+    // 같은 편집창의 재시도만 같은 일정으로 본다. 별도 작성한 동명 일정은 유지한다.
+    const base = path.split('?')[0] + '/';
+    const api = {
+      insert: (body) => cal(path, { method: 'POST', body }),
+      get: (id) => cal(base + id),
+      patch: (id, body) => cal(base + id + '?sendUpdates=none', { method: 'PATCH', body }),
+    };
     const y0 = D.parts(D.today()).y;
     const r0 = lunarToSolar(y0, f.lMonth, f.lDay, f.leap);
     Object.assign(ev, { calType: 'lunar', repeat: f.repeat, lunar: { month: f.lMonth, day: f.lDay, leap: f.leap, baseYear: y0 }, date: r0?.date, endDate: r0?.date });
-    const targets = lunarTargets(ev, LUNAR_YEARS, y0 + 1).filter((t) => t.year >= y0);
+    const targets = lunarTargets(ev, LUNAR_YEARS, y0);
+    const saved = (f.lunarSaved ||= new Map());
     for (const t of targets) {
       const p = lunarPayload(ev, t.year, t.date);
       p.extendedProperties.private.stLunar = `${f.lMonth}/${f.lDay}/${f.leap ? 1 : 0}`;
-      await cal(path, { method: 'POST', body: p });
+      const id = ev.id.replace(/-/g, '') + t.year;
+      const fingerprint = JSON.stringify([path, p]);
+      if (saved.get(id) === fingerprint) continue;
+      await insertLunarOnce(id, p, api);
+      saved.set(id, fingerprint);
     }
     return;
   }
@@ -1452,22 +1295,30 @@ async function addTask(title, due) {
   render();
 }
 
+// Google에서 변경을 확인하기 전에는 완료 여부를 화면이나 저장소에 반영하지 않는다.
+const togglingTasks = new Set();
 async function toggleTask(id) {
   const t = S.tasks.find((x) => x.id === id);
-  if (!t) return;
+  if (!t || togglingTasks.has(id)) return;
   const done = t.status !== 'completed';
-  t.status = done ? 'completed' : 'needsAction';
-  t.completed = done ? new Date().toISOString() : undefined;
-  render();
+  const status = done ? 'completed' : 'needsAction';
+  togglingTasks.add(id);
   try {
     const r = await tasks(`/lists/${TASK_LIST}/tasks/${encodeURIComponent(id)}`, {
       method: 'PATCH',
-      body: { status: t.status, ...(done ? {} : { completed: null }) },
+      body: { status, ...(done ? {} : { completed: null }) },
     });
-    Object.assign(t, r);
+    if (r?.id !== id || r.status !== status) throw new Error('Google에서 완료 상태를 확인하지 못했습니다.');
+    const current = S.tasks.find((x) => x.id === id);
+    if (!current) return;
+    current.status = r.status;
+    current.completed = done ? r.completed : undefined;
     store.set('st.tasks', S.tasks);
+    render();
   } catch (er) {
     toast(`저장 실패: ${er.message}`);
+  } finally {
+    togglingTasks.delete(id);
   }
 }
 
@@ -1560,7 +1411,6 @@ function openTask(t = null, preset = null, onSaved = null) {
       const L = `/lists/${TASK_LIST}/tasks`;
       const main = { title: f.title.trim(), notes: f.notes, due: f.hasDue ? `${f.due}T00:00:00.000Z` : null };
       const r = t ? await tasks(`${L}/${encodeURIComponent(t.id)}`, { method: 'PATCH', body: main }) : await tasks(L, { method: 'POST', body: main });
-      if (!t) learnWords(f.title);
       onSaved?.();
       let prev = null;
       for (const x of f.subs) {
@@ -1676,26 +1526,13 @@ async function openSettings() {
         }
         <div class="note">할 일 알림(그리고 PC에서 선택한 일정 알림)을 PC 프로그램이 이 휴대폰으로 보냅니다. PC가 켜져 있고 프로그램이 실행 중일 때 전달됩니다. 구글 캘린더 일정의 알림은 휴대폰의 구글 캘린더 앱에서도 받을 수 있습니다.</div>
         <span class="note" id="pMsg"></span></div>
-      <div class="sect"><h3>Gmail 일정 찾기</h3>
+      <div class="sect"><h3>Gmail에서 직접 가져오기</h3>
         ${
           store.get('st.gmailOk')
-            ? `<div class="small">연결됨 · 앱을 열거나 새로고침할 때 최근 7일 받은 메일(첨부 포함)에서 일정 후보를 찾습니다.</div>
+            ? `<div class="small">연결됨 · 메일에서 가져오기를 누르면 목록을 불러옵니다. 선택한 메일만 열어 봅니다.</div>
                <div class="row2"><button type="button" class="btn" data-gmpick2>메일에서 가져오기</button><button type="button" class="btn danger" data-gmoff>연결 끊기</button></div>`
             : '<button type="button" class="btn primary" data-gmcon>Gmail 연결</button><div class="note">메일은 이 휴대폰 안에서만 읽습니다 (읽기 전용).</div>'
         }</div>
-      <div class="sect"><h3>내 일정 단어</h3>
-        <div class="note">직접 저장한 일정·할 일 제목에서 배운 단어입니다. 이 단어가 들어간 메일은 일정 후보로 찾습니다. 후보를 [무시]하면 점수가 깎이고 0점이면 빠집니다. PC와 함께 씁니다.</div>
-        <div class="kw-list">${
-          Object.entries(KW.w || {})
-            .filter(([, v]) => v.s > 0)
-            .sort((a, b) => b[1].s - a[1].s)
-            .map(([w, v]) => `<span class="kw">${h(w)} <small>${+v.s.toFixed(1)}</small><button type="button" data-kwdel="${h(w)}" aria-label="${h(w)} 지우기">×</button></span>`)
-            .join('') || '<span class="xs muted">아직 배운 단어가 없습니다.</span>'
-        }</div>
-        <div class="gm-search"><input class="inp" id="kw-new" placeholder="단어 직접 추가 (예: 조서열람)"><button type="button" class="btn" data-kwadd>추가</button></div>
-        <details class="kw-base"><summary class="small">기본 단어 켜기/끄기</summary><div class="kw-list">${BASE_KEYS.map(
-          ([l]) => `<button type="button" class="kw b ${KW.off?.[l]?.v ? 'off' : ''}" data-kwoff="${h(l)}">${h(l)}</button>`
-        ).join('')}</div></details></div>
       <div class="sect"><h3>표시할 캘린더</h3>
         ${S.calendars
           .map(
@@ -1717,34 +1554,13 @@ async function openSettings() {
   body.addEventListener('click', async (ev) => {
     const msg = () => $('#pMsg', body);
     try {
-      const kd = ev.target.closest('[data-kwdel]');
-      const ko = ev.target.closest('[data-kwoff]');
-      if (kd) {
-        KW.w[kd.dataset.kwdel] = { s: 0, t: Date.now() };
-        saveKw();
-        await draw();
-      } else if (ev.target.closest('[data-kwadd]')) {
-        const w = $('#kw-new', body).value.trim().replace(/\s+/g, ' ');
-        if (w.length < 2) return toast('두 글자 이상 입력하세요.');
-        KW.w[w] = { s: Math.max(2, KW.w[w]?.s || 0), t: Date.now() };
-        saveKw();
-        await draw();
-      } else if (ko) {
-        KW.off ||= {};
-        const l = ko.dataset.kwoff;
-        KW.off[l] = { v: !KW.off[l]?.v, t: Date.now() };
-        saveKw();
-        await draw();
-        $('.kw-base', body).open = true;
-      } else if (ev.target.closest('[data-gmcon]')) {
+      if (ev.target.closest('[data-gmcon]')) {
         openGmailConnect(() => draw());
       } else if (ev.target.closest('[data-gmpick2]')) {
         openGmailPicker();
       } else if (ev.target.closest('[data-gmoff]')) {
         store.set('st.gmail', false);
         store.set('st.gmailOk', false);
-        GM.cands = [];
-        gmSave();
         await draw();
         render();
         toast('Gmail 연결을 끊었습니다. 다음 로그인부터 Gmail 권한을 요청하지 않습니다.');
@@ -1898,7 +1714,6 @@ function bind() {
     inp.disabled = true;
     try {
       await createEvent(f);
-      learnWords(f.title);
       toast(`${D.parts(date).m}/${D.parts(date).d}${f.allDay ? '' : ` ${f.startTime}`} 「${f.title}」 추가했습니다.`);
       await loadEvents();
       render();
@@ -1909,23 +1724,6 @@ function bind() {
       const i2 = $('#quickEv');
       if (i2) i2.disabled = false;
     }
-  });
-  // 메일·문자 카드
-  $('#viewMail').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-mdone],[data-mev],[data-mtodo]');
-    if (!b) return;
-    const id = b.dataset.mdone || b.dataset.mev || b.dataset.mtodo;
-    const x = (S.mailSum?.items || []).find((y) => y.id === id);
-    if (!x) return;
-    if (b.dataset.mdone) {
-      markMailDone(id);
-      return toast('완료했습니다. PC에도 반영됩니다.');
-    }
-    const u = x.dues?.[+b.dataset.i];
-    if (!u) return;
-    const memo = `${{ mail: '메일', sms: '문자', call: '통화' }[x.src]}: ${x.title}\n${x.src === 'call' ? '통화 상대' : '보낸 사람'}: ${x.from}${x.co ? ` (${x.co})` : ''}\n${x.gist || ''}`.slice(0, 1500);
-    if (b.dataset.mev) openEvent(null, u.date, { title: x.title, date: u.date, endDate: u.endDate || u.date, allDay: !!u.allDay, startTime: u.start, endTime: u.end || (u.start ? autoEnd(u.start) : null), place: u.place || '', memo });
-    else openTask(null, { title: x.title, hasDue: true, due: u.date, notes: memo });
   });
   $('#btnRefresh').addEventListener('click', refreshAll);
   $('#btnSettings').addEventListener('click', openSettings);
@@ -1945,7 +1743,6 @@ function bind() {
         .then(render)
         .catch((er) => toast(er.message));
     }
-    if (e.target.closest('[data-gmc]')) return openGmailCands();
     const day = e.target.closest('[data-day]');
     if (day) {
       S.sel = day.dataset.day;
@@ -2008,7 +1805,7 @@ function bind() {
 
   // 알림을 눌러 앱이 열리면 해당 탭으로
   navigator.serviceWorker?.addEventListener('message', (e) => {
-    if (e.data?.type === 'open-tab' && e.data.tab) {
+    if (e.data?.type === 'open-tab' && ['cal', 'todo', 'team', 'contacts'].includes(e.data.tab)) {
       S.tab = e.data.tab;
       render();
     }
@@ -2200,7 +1997,7 @@ function openShareChooser(text, files, opts = {}) {
 function openPasteSheet() {
   const { el, body, close } = openSheet(
     '붙여넣어 일정 만들기',
-    `<div class="fld"><label class="lbl" for="paste-t">카톡·문자·통화 요약 등의 내용</label>
+    `<div class="fld"><label class="lbl" for="paste-t">일정으로 만들 내용</label>
        <textarea class="inp" id="paste-t" rows="7" placeholder="여기에 길게 눌러 붙여넣기"></textarea></div>
      <div class="note" style="margin-top:8px">날짜·시간·장소를 찾아 새 일정 창에 채웁니다. 내용은 휴대폰 안에서만 처리합니다.</div>`,
     `<button type="button" class="btn primary" data-pgo style="flex:1">일정 만들기</button>`
@@ -2215,99 +2012,8 @@ function openPasteSheet() {
   });
 }
 
-/* ───────────── 내 일정 단어 (배우기 · PC와 공유) ───────────── */
-let KW = store.get('st.kw', { w: {}, off: {} });
-setKeywords(keywordsOf(KW));
-function saveKw() {
-  store.set('st.kw', KW);
-  setKeywords(keywordsOf(KW));
-  clearTimeout(saveKw.t);
-  saveKw.t = setTimeout(() => syncKw(true), 2500);
-}
-async function driveFile(name) {
-  const q = new URLSearchParams({ spaces: 'appDataFolder', q: `name='${name}'`, fields: 'files(id,modifiedTime)' });
-  return (await api(DRIVE, `/files?${q}`)).files?.[0] || null;
-}
-async function driveRead(name) {
-  const f = await driveFile(name);
-  if (!f) return null;
-  const r = await fetch(`${DRIVE}/files/${encodeURIComponent(f.id)}?alt=media`, { headers: { Authorization: `Bearer ${token.v}` } });
-  return r.ok ? r.json() : null;
-}
-async function driveWrite(name, obj) {
-  const f = await driveFile(name);
-  const body = JSON.stringify(obj);
-  const UP = 'https://www.googleapis.com/upload/drive/v3/files';
-  if (f) {
-    await fetch(`${UP}/${encodeURIComponent(f.id)}?uploadType=media`, { method: 'PATCH', headers: { Authorization: `Bearer ${token.v}`, 'Content-Type': 'application/json' }, body });
-    return;
-  }
-  const b = 'stb' + Date.now();
-  const meta = JSON.stringify({ name, parents: ['appDataFolder'], mimeType: 'application/json' });
-  await fetch(`${UP}?uploadType=multipart`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token.v}`, 'Content-Type': `multipart/related; boundary=${b}` },
-    body: `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n--${b}\r\nContent-Type: application/json\r\n\r\n${body}\r\n--${b}--`,
-  });
-}
-/** 드라이브의 단어 목록과 합치기 (write=true면 합친 결과를 올림) */
-async function syncKw(write = false) {
-  if (!tokenOk()) return;
-  try {
-    const remote = await driveRead('keywords.json');
-    const merged = mergeKeywords(KW, remote || {});
-    const changed = JSON.stringify(merged) !== JSON.stringify(remote || {});
-    KW = merged;
-    store.set('st.kw', KW);
-    setKeywords(keywordsOf(KW));
-    if (write || changed) await driveWrite('keywords.json', KW);
-  } catch {
-    /* 드라이브 권한이 없거나 오프라인이면 이 휴대폰 안에서만 */
-  }
-}
-/** 직접 저장한 일정·할 일 제목에서 핵심 단어 배우기 (회사 이름 제외) */
-function learnWords(title) {
-  // "가나철강 중간감사"처럼 '회사 + 업무' 형태의 첫 단어는 회사 이름으로 보고 배우지 않음
-  const ex = new Set(
-    [...Object.keys(S.hist), ...S.events.map((e) => e.title || '')]
-      .map((k) => stripCorp(k).split(' '))
-      .filter(([, ...rest]) => /감사|실사|검토|평가|자문|실무|결산|컨설팅|용역/.test(rest.join(' ')))
-      .map(([w]) => w)
-  );
-  const ws = extractWords(title, ex);
-  if (!ws.length) return;
-  scoreWords(KW, ws, +1);
-  saveKw();
-}
-function penalize(words) {
-  if (!words?.length) return;
-  scoreWords(KW, words, -1);
-  saveKw();
-}
-
 /* ───────────── Gmail ───────────── */
 const gm = gmailClient((p) => api(GMAIL, p));
-const GM = { cands: store.get('st.gm.cands', []), seen: store.get('st.gm.seen', {}), done: store.get('st.gm.done', {}) };
-const gmSave = () => {
-  store.set('st.gm.cands', GM.cands);
-  store.set('st.gm.seen', GM.seen);
-  store.set('st.gm.done', GM.done);
-};
-/** PC에서 완료(또는 비업무)한 메일 + 휴대폰 '메일·문자·통화'에서 완료한 메일의 지문 */
-function pcDoneFps() {
-  const set = new Set(S.mailSum?.done || []);
-  for (const x of S.mailSum?.items || []) if (x.fp && S.mailDone[x.id]) set.add(x.fp);
-  return set;
-}
-function gmCands() {
-  const today = D.today();
-  const pc = pcDoneFps();
-  return GM.cands.filter((c) => !GM.done[c.key] && (c.endDate || c.date) >= today && !pc.has(mailFp(c.subject, c.from)));
-}
-const whenTxt = (c) => {
-  const d = (x) => `${+x.slice(5, 7)}/${+x.slice(8, 10)}(${'일월화수목금토'[D.dow(x)]})`;
-  return `${d(c.date)}${c.endDate && c.endDate !== c.date ? ` ~ ${d(c.endDate)}` : ''}${c.startTime ? ` ${c.startTime}${c.endTime ? `~${c.endTime}` : ''}` : ''}`;
-};
 /** Gmail 연결 (읽기 전용 권한 추가) */
 async function connectGmail() {
   store.set('st.gmail', true);
@@ -2320,54 +2026,6 @@ async function connectGmail() {
   if (!store.get('st.gmailOk')) {
     store.set('st.gmail', false);
     throw new Error('Gmail 읽기 권한이 허용되지 않았습니다. 다시 연결하고 Gmail 항목을 체크해 주세요.');
-  }
-}
-let gmScanning = false;
-/** 받은 메일(최근 7일)에서 일정 후보 찾기 — 앱을 열거나 새로고침할 때 */
-async function scanGmail() {
-  if (!store.get('st.gmailOk') || gmScanning || !tokenOk()) return;
-  gmScanning = true;
-  try {
-    const today = D.today();
-    const ids = await gm.list('in:inbox newer_than:7d -category:promotions -category:social', 40);
-    const now = nowStamp();
-    for (const id of ids) {
-      if (GM.seen[id]) continue;
-      const m = await gm.full(id);
-      const cs = mailCandidates(m, today, now).map((c) => ({
-        key: `g|${c.key}`,
-        title: cleanSubject(m.subject) || '(제목 없음)',
-        date: c.date,
-        endDate: c.endDate,
-        allDay: c.allDay,
-        startTime: c.startTime,
-        endTime: c.endTime,
-        place: c.place,
-        snippet: c.snippet,
-        att: c.att,
-        why: c.why,
-        hits: c.hits,
-        meeting: c.meeting,
-        mailId: id,
-        subject: m.subject,
-        from: m.from,
-        received: m.received,
-      }));
-      GM.seen[id] = Date.now();
-      GM.cands.push(...cs.filter((c) => !GM.done[c.key] && !GM.cands.some((x) => x.key === c.key)));
-    }
-    // 정리: 지난 후보, 오래된 기록
-    const cut = Date.now() - 30 * 864e5;
-    for (const [k, t] of Object.entries(GM.seen)) if (t < cut) delete GM.seen[k];
-    for (const [k, t] of Object.entries(GM.done)) if (t < Date.now() - 90 * 864e5) delete GM.done[k];
-    GM.cands = GM.cands.filter((c) => (c.endDate || c.date) >= today && !GM.done[c.key]);
-    gmSave();
-    if (S.tab === 'cal') render();
-  } catch (e) {
-    if (e.status === 403 && !(e.why === 'SERVICE_DISABLED' || e.why === 'accessNotConfigured')) store.set('st.gmailOk', false);
-    if (e.status === 403) toast(gmErr(e));
-  } finally {
-    gmScanning = false;
   }
 }
 const gmErr = (e) =>
@@ -2413,7 +2071,6 @@ function openGmailConnect(after) {
       await connectGmail();
       close();
       toast('Gmail을 연결했습니다.');
-      scanGmail();
       setTimeout(() => after?.(), 300);
     } catch (er) {
       toast(er.message);
@@ -2441,13 +2098,12 @@ function openGmailPicker() {
       }
       const heads = [];
       for (let i = 0; i < ids.length; i += 8) heads.push(...(await Promise.all(ids.slice(i, i + 8).map((id) => gm.head(id).catch(() => null)))));
-      const cset = new Set(gmCands().map((c) => c.mailId));
       listEl.innerHTML = heads
         .filter(Boolean)
         .map(
           (m) => `<button type="button" class="gm-row" data-gmid="${h(m.id)}">
             <span class="gm-top"><b class="${m.unread ? 'unread' : ''}">${h(m.from || '')}</b><span class="xs muted">${h((m.received || '').slice(5, 10).replace('-', '/'))}</span></span>
-            <span class="gm-sub">${cset.has(m.id) ? '<i class="gm-dot">일정 후보</i>' : ''}${m.hasAtt ? '📎 ' : ''}${h(m.subject || '(제목 없음)')}</span>
+            <span class="gm-sub">${m.hasAtt ? '📎 ' : ''}${h(m.subject || '(제목 없음)')}</span>
             <span class="xs muted gm-snip">${h(m.snippet || '')}</span></button>`
         )
         .join('');
@@ -2465,70 +2121,6 @@ function openGmailPicker() {
     if (e.key === 'Enter') {
       e.preventDefault();
       load(e.target.value.trim());
-    }
-  });
-}
-
-/** 메일에서 찾은 일정 후보 목록 */
-function openGmailCands() {
-  const { el, body } = openSheet('메일 일정 후보', '', `<button type="button" class="btn" data-gmpick style="flex:1">✉ 다른 메일에서 가져오기</button>`);
-  const draw = () => {
-    const cs = gmCands();
-    body.innerHTML = cs.length
-      ? cs
-          .map(
-            (c) => `<div class="gmc">
-              <div class="gmc-h"><b>${h(whenTxt(c))}</b>${c.allDay && !c.startTime ? ' <span class="xs muted">종일</span>' : ''}${c.place ? `<span class="xs muted"> · ${h(c.place)}</span>` : ''}</div>
-              <div class="gmc-t">${h(c.title)}</div>
-              <div class="xs muted">${h(c.from || '')} · ${h((c.received || '').slice(5, 10).replace('-', '/'))}${c.att ? ` · 📎 ${h(c.att)}` : ''}</div>
-              ${c.snippet && !c.meeting ? `<div class="gmc-s">${highlightHtml(c.snippet, c.hits, h)}</div>` : ''}
-              ${c.why?.length ? `<div class="xs muted">배운 단어로 찾음: ${h(c.why.join(', '))}</div>` : ''}
-              <div class="gmc-b"><button type="button" class="btn" data-gmx="${h(c.key)}">무시</button><button type="button" class="btn" data-gmv="${h(c.key)}">메일 보기</button><button type="button" class="btn primary" data-gma="${h(c.key)}">일정 추가</button></div>
-            </div>`
-          )
-          .join('')
-      : '<div class="empty small">새 일정 후보가 없습니다.</div>';
-  };
-  draw();
-  const done = (key) => {
-    GM.done[key] = Date.now();
-    GM.cands = GM.cands.filter((c) => c.key !== key);
-    gmSave();
-    draw();
-    render();
-  };
-  el.addEventListener('click', (e) => {
-    if (e.target.closest('[data-gmpick]')) return openGmailPicker();
-    const x = e.target.closest('[data-gmx]');
-    if (x) {
-      const c = GM.cands.find((y) => y.key === x.dataset.gmx);
-      penalize(c?.why); // 배운 단어 때문에 잡힌 후보면 그 단어 점수를 나눠 깎음
-      return done(x.dataset.gmx);
-    }
-    const v = e.target.closest('[data-gmv]');
-    if (v) {
-      const c = GM.cands.find((y) => y.key === v.dataset.gmv);
-      return c && openMailChooser(c.mailId, () => done(c.key));
-    }
-    const a = e.target.closest('[data-gma]');
-    if (a) {
-      const c = GM.cands.find((y) => y.key === a.dataset.gma);
-      if (!c) return;
-      openEvent(
-        null,
-        c.date,
-        {
-          title: c.title,
-          date: c.date,
-          endDate: c.endDate || c.date,
-          allDay: c.allDay,
-          startTime: c.startTime || '09:00',
-          endTime: c.endTime || autoEnd(c.startTime || '09:00'),
-          place: c.place || '',
-          memo: `메일: ${c.subject || ''}\n보낸 사람: ${c.from || ''} (${(c.received || '').slice(0, 16).replace('T', ' ')})${c.snippet && !c.meeting ? `\n${c.snippet}` : ''}`,
-        },
-        () => done(c.key)
-      );
     }
   });
 }

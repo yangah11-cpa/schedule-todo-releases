@@ -360,6 +360,26 @@ class GoogleCalendar {
     return items;
   }
 
+  // 이전 버전에서 일부 연도만 등록한 뒤 로컬 번호를 잃은 경우도 찾는다.
+  async listLunar(calendarId, appId) {
+    const q = new URLSearchParams({
+      privateExtendedProperty: 'stApp=' + appId,
+      fields: 'nextPageToken,items(id,status,extendedProperties)',
+      showDeleted: 'false',
+    });
+    const items = [];
+    for (;;) {
+      const page = await this.api('GET', '/calendars/' + encodeURIComponent(calendarId) + '/events?' + q);
+      for (const item of page.items || []) {
+        const prop = item.extendedProperties?.private;
+        if (item.id && item.status !== 'cancelled' && prop?.stApp === appId && prop.stYear)
+          items.push({ year: prop.stYear, id: item.id });
+      }
+      if (!page.nextPageToken) return items;
+      q.set('pageToken', page.nextPageToken);
+    }
+  }
+
   getEvent(calendarId, eventId) {
     return this.api('GET', `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`);
   }

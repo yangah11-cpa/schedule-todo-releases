@@ -4,7 +4,7 @@ import { expandEvent, nextOccurrence, firstOnOrAfter, describeRule, parseQuickAd
 import { getHolidays } from './lib/holidays.js';
 import { ctWhen, ctNextDue, ctLogEntry, ctPushLog, ctResultText, ctExtraText } from './lib/ctrun.js';
 import { packContacts, hashText, CT_PHONE_FILE } from './lib/ctphone.js';
-import { solarPayload, lunarTargets, lunarPayload, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
+import { solarPayload, lunarTargets, lunarPayload, insertLunarOnce, fromGoogle, timeRange, composeDescription } from './lib/gsync.js';
 import { parseTeamWorkbook, myEngagements, teamOn, sameClient } from './lib/team.js';
 import { detectSheet as detectAuditSheet, computeRow as computeAuditRow, searchContracts as searchAuditContracts, DEFAULT_PROCS as AUDIT_PROCS, parseClipboardTable, mergePartner } from './lib/audit.js';
 import { summarize, companyOf, domainOf, CAT_LABEL } from './lib/mailsum.js';
@@ -30,6 +30,9 @@ const DEFAULT_SETTINGS = {
   teamMe: '',
   tasksSync: true,
   phoneEvents: false,
+  phoneSummary: false,
+  syncKeywords: false,
+  aiAttachmentSince: null,
   lastAlarmCheck: null,
 };
 
@@ -696,7 +699,88 @@ async function upsertRemote(calId, id, payload) {
   return gcall('insert', calId, payload);
 }
 
+// 편집 저장과 자동 동기화가 겹쳐도 한 음력 일정은 순서대로 처리한다.
+const lunarJobs = new Map();
 async function pushEvent(ev) {
+  if (ev.calType !== 'lunar') return sendEvent(ev);
+  const previous = lunarJobs.get(ev.id);
+  const job = (async () => {
+    if (previous) await previous;
+    if (S.data.events.includes(ev)) await sendEvent(ev);
+  })();
+  lunarJobs.set(ev.id, job);
+  try {
+    await job;
+  } finally {
+    if (lunarJobs.get(ev.id) === job) lunarJobs.delete(ev.id);
+  }
+}
+
+async function pushLunar(ev) {
+  const cal = ev.calendarId;
+  const targets = lunarTargets(ev, settings().lunarYears, D.parts(D.today()).y);
+  const want = new Set(targets.map((t) => String(t.year)));
+  ev.sync = 'pending';
+  ev.google ||= { calendarId: cal };
+  const inst = (ev.google.instances ||= {});
+  const reserved = (ev.google.reserved ||= {});
+  const current = () => S.data.events.includes(ev);
+  if (targets.some((t) => !inst[t.year]) || Object.keys(reserved).length) {
+    const found = await gcall('lunar', cal, ev.id);
+    if (!current()) return;
+    const matches = { ...inst };
+    for (const { year, id } of found) {
+      if (!want.has(year) && reserved[year] !== id) continue;
+      if (matches[year] && matches[year] !== id)
+        throw new Error(year + '년 음력 일정이 여러 개입니다. Google 캘린더에서 확인하세요.');
+      matches[year] = id;
+    }
+    Object.assign(inst, matches);
+    for (const year of Object.keys(reserved)) if (inst[year] || !want.has(year)) delete reserved[year];
+    for (const { year } of targets) if (!inst[year]) reserved[year] ||= uid().replace(/-/g, '');
+    // Google이 저장한 직후 앱이 종료되어도 동일 번호로 이어서 등록한다.
+    await window.api.save(S.data);
+  }
+  for (const [year, id] of Object.entries(inst)) {
+    if (!current()) return;
+    if (!want.has(year)) {
+      await deleteRemote(cal, [id]);
+      delete inst[year];
+    }
+  }
+  const api = {
+    insert: (body) => gcall('insert', cal, body),
+    get: (id) => gcall('get', cal, id),
+    patch: (id, body) => gcall('patch', cal, id, body),
+  };
+  for (const { year, date } of targets) {
+    if (!current()) return;
+    const payload = lunarPayload(ev, year, date);
+    if (inst[year]) {
+      try {
+        await api.patch(inst[year], payload);
+        continue;
+      } catch (err) {
+        if (err.status !== 404 && err.status !== 410) throw err;
+        if (!current()) return;
+        delete inst[year];
+        reserved[year] = uid().replace(/-/g, '');
+        await window.api.save(S.data);
+        if (!current()) return;
+      }
+    }
+    const id = reserved[year];
+    await insertLunarOnce(id, payload, api);
+    inst[year] = id;
+    delete reserved[year];
+    if (!current() && !S.data.events.some((x) => x.id === ev.id && x.calendarId === cal && x.calType === 'lunar'))
+      await deleteRemote(cal, [id]);
+    save();
+  }
+  if (!Object.keys(reserved).length) delete ev.google.reserved;
+}
+
+async function sendEvent(ev) {
   if (ev.calendarId === 'local') return;
   if (!S.g.connected) {
     ev.sync = 'pending';
@@ -704,20 +788,7 @@ async function pushEvent(ev) {
   }
   try {
     if (ev.calType === 'lunar') {
-      const targets = lunarTargets(ev, settings().lunarYears, D.parts(D.today()).y);
-      const inst = { ...(ev.google?.instances || {}) };
-      const want = new Set(targets.map((t) => String(t.year)));
-      for (const [yr, id] of Object.entries(inst)) {
-        if (!want.has(yr)) {
-          await deleteRemote(ev.calendarId, [id]);
-          delete inst[yr];
-        }
-      }
-      for (const t of targets) {
-        const r = await upsertRemote(ev.calendarId, inst[t.year], lunarPayload(ev, t.year, t.date));
-        inst[t.year] = r.id;
-      }
-      ev.google = { calendarId: ev.calendarId, instances: inst };
+      await pushLunar(ev);
     } else {
       const r = await upsertRemote(ev.calendarId, ev.google?.id, solarPayload(ev));
       ev.google = { calendarId: ev.calendarId, id: r.id };
@@ -2229,7 +2300,7 @@ async function openSettings(startPage = null) {
           <div class="row gap8"><label class="small" for="s-maildays">확인 기간</label>
             <select class="inp" id="s-maildays" style="width:auto;height:34px">${[3, 7, 14, 30].map((d) => `<option value="${d}" ${m.days === d ? 'selected' : ''}>최근 ${d}일</option>`).join('')}</select></div>
           <span class="note">메일을 고르고 <b>Ctrl+Shift+D</b> → 일정·할 일로 바로 만들기</span>
-          <div class="lbl" style="margin-top:6px">내 일정 단어 <span class="muted" style="font-weight:400">· 직접 저장한 제목에서 배움, 무시하면 점수 감소 (휴대폰과 공유)</span></div>
+          <div class="lbl" style="margin-top:6px">내 일정 단어 <span class="muted" style="font-weight:400">· 직접 저장한 제목에서 배움, 무시하면 점수 감소 · 공유 설정은 AI 요약 및 외부 전송에서 변경</span></div>
           <div class="kw-list">${
             learned
               .sort((a, b) => b[1].s - a[1].s)
@@ -2261,11 +2332,20 @@ async function openSettings(startPage = null) {
       {
         id: 'ai',
         icon: '🤖',
-        title: 'AI 요약',
+        title: 'AI 요약 및 외부 전송',
         sum: aiState().on ? '켬 · Claude Haiku' : '끔',
         html: () => `
           <label class="checkline small"><input type="checkbox" id="s-aion" ${aiState().on ? 'checked' : ''}>메일·문자·통화를 AI(Claude)로 요약 · 켠 뒤로 받은 것만 자동</label>${aiState().on && aiState().since ? `<span class="note">${h(aiState().since.slice(5, 16).replace('-', '/').replace('T', ' '))} 이후 받은 것부터 요약 중</span>` : ''}
           <label class="checkline small"><input type="checkbox" id="s-aimask" ${aiState().mask !== false ? 'checked' : ''}>개인정보 가리고 보내기 (주민·카드·전화·계좌번호, 이메일, 보낸 사람 주소)</label>
+          <label class="checkline small"><input type="checkbox" id="s-aiatt" ${st.aiAttachmentSince ? 'checked' : ''}>새 메일의 첨부파일 이름과 추출한 글도 Claude로 보내기</label>
+          <span class="note">꺼도 PC에서 첨부파일의 일정과 기한을 찾습니다. 가리기를 켜도 회사명과 업무 내용은 본문에 남을 수 있습니다.</span>
+          <div class="lbl">Google 드라이브 공유 (이전 휴대폰 앱용)</div>
+          <label class="checkline small"><input type="checkbox" id="s-phonesummary" ${st.phoneSummary === true ? 'checked' : ''}>메일·문자·통화 요약 보내기 및 완료 내역 받기</label>
+          <span class="note">기존 미완료 업무 최대 150건의 발신자·회사명·요약·기한과 완료·비업무 메일 식별 정보를 포함합니다. AI 개인정보 가리기는 여기에 적용되지 않습니다.</span>
+          <label class="checkline small"><input type="checkbox" id="s-synckw" ${st.syncKeywords === true ? 'checked' : ''}>내 일정 단어 동기화 (기존 단어와 AI가 배운 단어 포함)</label>
+          <span class="note">휴대폰 1.6.12부터 업무 요약과 단어를 받지 않습니다. 두 항목을 꺼도 팀 일정표와 연락처는 계속 연동됩니다. 기존 사본은 남겨 둡니다.</span>
+          <button type="button" class="btn danger" data-clear-summary>드라이브의 기존 요약 삭제</button>
+          <div class="lbl">AI 요약 사용량</div>
           <div class="kv"><span>API 키</span><span class="small" id="s-aikeyst" style="word-break:break-all">확인 중…</span><button type="button" class="btn" data-aikeyre>다시 읽기</button></div>
           <span class="note">키는 프로그램에 저장하지 않습니다. keys.env 파일에 <b>ANTHROPIC_API_KEY=sk-ant-…</b> 한 줄을 넣어 두면 요약할 때마다 그 파일에서 읽습니다.</span>
           <div class="row gap8"><label class="small" for="s-aibudget">월 예산 ($)</label><input class="inp" id="s-aibudget" type="number" min="1" step="1" value="${aiState().budget}" style="width:90px;height:34px"><span class="small muted">충전한 크레딧에 맞추면 위쪽에 남은 비율이 보입니다. 다 쓰면 자동으로 멈춥니다.</span></div>
@@ -2418,6 +2498,25 @@ async function openSettings(startPage = null) {
       }
       return;
     }
+    if (t.id === 's-aiatt') {
+      st.aiAttachmentSince = t.checked ? nowLocal() : null;
+      save();
+      return;
+    }
+    if (t.id === 's-phonesummary') {
+      st.phoneSummary = t.checked;
+      phLast = '';
+      save();
+      schedulePhonePush();
+      return;
+    }
+    if (t.id === 's-synckw') {
+      st.syncKeywords = t.checked;
+      clearTimeout(kwTimer);
+      save();
+      if (st.syncKeywords) syncKw();
+      return;
+    }
     if (t.id === 's-aimask') {
       aiState().mask = t.checked;
       save();
@@ -2498,6 +2597,21 @@ async function openSettings(startPage = null) {
     const ext = e.target.closest('[data-ext]');
     if (ext) return window.api.openExternal(ext.dataset.ext);
     if (e.target.closest('[data-page]')) return; // 페이지 이동은 아래(el)에서
+    if (e.target.closest('[data-clear-summary]')) {
+      if (st.phoneSummary === true) return toast('먼저 휴대폰으로 요약 보내기를 꺼 주세요.');
+      if (!S.g.connected || !S.g.drive) return toast('Google 드라이브 연결을 확인하세요.');
+      const ok = await choose('드라이브의 기존 요약 삭제', 'Google 드라이브의 메일·문자·통화 요약 사본만 지웁니다. PC 원본, 완료 기록과 학습 단어는 유지됩니다. 계속할까요?', [
+        { label: '요약 사본 삭제', value: 1, cls: 'danger' },
+      ]);
+      if (!ok || st.phoneSummary === true) return;
+      try {
+        const removed = await removePhoneSummary();
+        toast(removed ? '드라이브 요약을 삭제했습니다.' : '드라이브에 저장된 요약이 없습니다.');
+      } catch (err) {
+        toast('요약 삭제 실패 · ' + err.message);
+      }
+      return;
+    }
     if (e.target.closest('[data-aikeyre]')) {
       S.aiErr = null;
       setTimeout(() => renderAiMeter(), 300);
@@ -2664,7 +2778,11 @@ async function openSettings(startPage = null) {
           { label: '불러오기', value: 1, cls: 'danger' },
         ]);
         if (!ok) return;
-        d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
+        // 백업에 있던 전송 허용 여부가 이 PC의 선택을 바꾸지 않도록 한다.
+        d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}), phoneSummary: st.phoneSummary,
+          syncKeywords: st.syncKeywords, aiAttachmentSince: st.aiAttachmentSince };
+        const currentAI = aiState();
+        d.ai = { ...d.ai, on: currentAI.on, mask: currentAI.mask, since: currentAI.since };
         S.data = d;
         save();
         close();
@@ -5931,14 +6049,14 @@ function saveKw() {
   save();
   setKeywords(keywordsOf(kwStore()));
   clearTimeout(kwTimer);
-  kwTimer = setTimeout(() => syncKw(true), 2500);
+  if (settings().syncKeywords === true) kwTimer = setTimeout(() => syncKw(true), 2500);
 }
 /** 드라이브(앱 전용 숨김 공간)의 목록과 합치기 */
 async function syncKw(write = false) {
-  if (!S.g?.connected || !S.g?.drive) return;
+  if (settings().syncKeywords !== true || !S.g?.connected || !S.g?.drive) return;
   try {
     const r = await window.api.drive.load('keywords.json');
-    if (!r.ok) return;
+    if (!r.ok || settings().syncKeywords !== true) return;
     const remote = r.data ? JSON.parse(r.data) : {};
     const merged = mergeKeywords(kwStore(), remote);
     const changed = JSON.stringify(merged) !== JSON.stringify(remote);
@@ -6329,6 +6447,21 @@ async function aiToggle(on) {
   renderMailSumBadge();
   if (on) aiQueue();
 }
+function aiRequest(m) {
+  const since = settings().aiAttachmentSince;
+  const include = typeof since === 'string' && since.length === 19 && (m.received || '') >= since;
+  const attachments = [].concat(m.attText || []);
+  const body = include
+    ? [m.body || '', ...attachments.map((a) => `[첨부 ${a.name}]\n${a.text}`)].join('\n\n')
+    : m.body || '';
+  return {
+    id: m.id, kind: m.source === 'sms' || m.source === 'call' ? m.source : 'mail',
+    from: m.from, subject: m.source === 'mail' || !m.source ? m.subject : '',
+    at: (m.received || '').slice(0, 16), body, mask: aiState().mask !== false,
+    reuseSavedMail: !include && attachments.length > 0,
+  };
+}
+
 async function aiQueue() {
   if (aiBusy || !aiState().on) return;
   if (aiSt && aiSt.cost >= aiState().budget) {
@@ -6342,8 +6475,7 @@ async function aiQueue() {
       const x = aiTargets()[0];
       if (!x) break;
       const m = x.mail;
-      const body = [m.body || '', ...[].concat(m.attText || []).map((a) => `[첨부 ${a.name}]\n${a.text}`)].join('\n\n');
-      const r = await window.api.ai.summarize({ id: m.id, kind: m.source === 'sms' || m.source === 'call' ? m.source : 'mail', from: m.from, subject: m.source === 'mail' || !m.source ? m.subject : '', at: (m.received || '').slice(0, 16), body, mask: aiState().mask !== false });
+      const r = await window.api.ai.summarize(aiRequest(m));
       const res = r.ok ? r.data : { ok: false, error: r.error };
       if (res.ok) {
         aiRes.set(m.id, { sum: res.sum });
@@ -6503,14 +6635,23 @@ function mvItems() {
 /* ───────────── 휴대폰으로 요약 보내기 (구글 드라이브 앱 전용 숨김 공간) ───────────── */
 let phTimer = null;
 let phLast = '';
+let phWrite = null;
+async function removePhoneSummary() {
+  if (phWrite) await phWrite;
+  if (settings().phoneSummary === true) throw new Error('요약 전송을 먼저 꺼 주세요.');
+  const r = await window.api.drive.delete('mail-summary.json');
+  if (!r.ok) throw new Error(r.error || '드라이브를 확인하세요.');
+  phLast = '';
+  return r.data;
+}
 function schedulePhonePush() {
   clearTimeout(phTimer);
-  phTimer = setTimeout(pushSummariesToPhone, 8000);
+  if (settings().phoneSummary === true) phTimer = setTimeout(pushSummariesToPhone, 8000);
 }
 /** 휴대폰에서 '완료'한 것 가져오기 */
 async function pullPhoneDone() {
   const r = await window.api.drive.load('mail-done.json');
-  if (!r.ok || !r.data) return false;
+  if (settings().phoneSummary !== true || !r.ok || !r.data) return false;
   let d = {};
   try {
     d = JSON.parse(r.data) || {};
@@ -6534,12 +6675,13 @@ async function pullPhoneDone() {
   return n > 0;
 }
 async function pushSummariesToPhone() {
-  if (!S.g?.connected || !S.g?.drive || !(S.mailList || S.smsList || S.callList)) return;
+  if (settings().phoneSummary !== true || !S.g?.connected || !S.g?.drive || !(S.mailList || S.smsList || S.callList)) return;
   try {
     if (await pullPhoneDone()) {
       renderMailSumBadge(true);
       if (mvVisible()) renderMailView();
     }
+    if (settings().phoneSummary !== true || phWrite) return;
     const items = mvItems()
       .filter((x) => !x.done && x.work.biz && x.sum.cat !== 'auto' && !(x.mail.source === 'call' && x.mail.pending))
       .slice(0, 150)
@@ -6572,8 +6714,13 @@ async function pushSummariesToPhone() {
     ].slice(0, 800);
     const body = JSON.stringify([items, done]);
     if (body === phLast) return;
-    const r = await window.api.drive.save('mail-summary.json', JSON.stringify({ v: 1, asOf: nowLocal(), items, done }));
-    if (r.ok) phLast = body;
+    phWrite = window.api.drive.save('mail-summary.json', JSON.stringify({ v: 1, asOf: nowLocal(), items, done }));
+    try {
+      const r = await phWrite;
+      if (r.ok && settings().phoneSummary === true) phLast = body;
+    } finally {
+      phWrite = null;
+    }
   } catch {
     /* 오프라인 등: 다음에 다시 */
   }

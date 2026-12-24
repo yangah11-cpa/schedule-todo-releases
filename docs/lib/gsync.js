@@ -99,6 +99,23 @@ export function lunarTargets(ev, years, thisYear) {
   return out;
 }
 
+// 응답이 사라져도 같은 등록 번호로 재시도한다. 다른 일정은 덮어쓰지 않는다.
+export async function insertLunarOnce(id, payload, { insert, get, patch }) {
+  try {
+    const saved = await insert({ ...payload, id });
+    if (saved?.id !== id) throw new Error('음력 일정 등록 번호를 확인하지 못했습니다.');
+    return saved;
+  } catch (err) {
+    if (err.status !== 409) throw err;
+    const old = await get(id);
+    const a = old?.extendedProperties?.private;
+    const b = payload.extendedProperties.private;
+    if (old?.id !== id || old.status === 'cancelled' || a?.stApp !== b.stApp || a?.stYear !== b.stYear)
+      throw new Error('같은 번호에 다른 일정이 있어 음력 일정 저장을 중단했습니다.');
+    return patch(id, payload);
+  }
+}
+
 export function lunarPayload(ev, year, date) {
   return { ...base(ev, { stYear: String(year) }), ...timeRange(date, date, ev), recurrence: [] };
 }
