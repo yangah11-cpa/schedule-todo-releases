@@ -2,11 +2,12 @@
 
 ## 현재 버전
 
-- PC 1.0.115
+- PC 1.0.116
 - 휴대폰 1.6.12
 
 ## 동작 기준
 
+- PC 연락처 목록과 상세 화면에서 전화번호·이메일·주소 등 한 항목을 선택하면 표 서식과 앞뒤 탭을 빼고 선택한 글자만 복사합니다.
 - 팀 일정표는 기존 표시 방식과 동기화를 유지합니다.
 - PC는 앱을 시작하고 8초 뒤에 업데이트를 확인하며 이후 2시간마다 확인합니다.
 - 음력 반복 일정을 다시 저장해도 같은 연도에 중복으로 등록하지 않습니다. 이미 만들어진 중복 일정은 자동으로 삭제하지 않습니다.
@@ -19,6 +20,7 @@
 
 ```sh
 node tools/check.js
+node tools/test-contact-copy.js
 node tools/test-phone.js
 node tools/test-lunar.js
 node tools/test-privacy.js

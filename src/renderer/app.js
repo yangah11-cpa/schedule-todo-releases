@@ -4023,8 +4023,31 @@ async function importContacts() {
   toast(`엑셀 반영: ${m.add}명 추가, ${m.upd}명 갱신 (총 ${m.total}명)`);
 }
 
+// 한 항목만 복사할 때 Chromium이 붙이는 표 서식과 셀 경계의 공백을 제거한다.
+function copyContactValue(e, view) {
+  if (view.hidden || e.defaultPrevented || !e.clipboardData || e.target.closest?.('input, textarea, [contenteditable]')) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return;
+  const range = selection.getRangeAt(0);
+  const node = range.commonAncestorContainer;
+  if (!view.contains(node)) return;
+  const parent = node.nodeType === 1 ? node : node.parentElement;
+  if (!parent.closest('table.ct-t, table.ct-dt')) return;
+  const text = selection.toString().trim();
+  if (!text) return;
+  // 범위가 옆 칸의 빈 여백까지 걸친 경우도 처리하되 여러 값은 원래 표 형식으로 둔다.
+  if (!parent.closest('td, th')) {
+    if (/[\t\r\n]/.test(text)) return;
+    const cells = range.cloneContents().querySelectorAll('td, th');
+    if (Array.from(cells).filter((cell) => cell.textContent.trim()).length !== 1) return;
+  }
+  e.clipboardData.setData('text/plain', text);
+  e.preventDefault();
+}
+
 function bindContactsTab() {
   const v = $('#contactsView');
+  document.addEventListener('copy', (e) => copyContactValue(e, v));
   // 연락처 탭에서 Ctrl+F → 검색창으로 포커스
   document.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === 'f' || e.key === 'F')) {
